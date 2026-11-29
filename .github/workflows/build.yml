@@ -48,6 +48,8 @@ jobs:
       for p in Path("app/src/main/res").rglob("*.xml"): ET.parse(p)
       print("Android resource validation: OK")
       PY
+   - name: Prepare Gradle wrapper
+     run: chmod +x gradlew
    - name: Clean
      run: ./gradlew --no-daemon --stacktrace clean
    - name: Unit tests
