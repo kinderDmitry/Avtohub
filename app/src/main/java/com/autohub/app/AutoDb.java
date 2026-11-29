@@ -55,7 +55,6 @@ public final class AutoDb extends SQLiteOpenHelper {
         if (oldVersion < 5) {
             d.execSQL("CREATE TABLE IF NOT EXISTS inspection(id INTEGER PRIMARY KEY AUTOINCREMENT,vehicleId INTEGER NOT NULL,date TEXT,mileage REAL,checks TEXT,notes TEXT,photo TEXT,createdAt INTEGER)");
             d.execSQL("CREATE TABLE IF NOT EXISTS trip(id INTEGER PRIMARY KEY AUTOINCREMENT,vehicleId INTEGER NOT NULL,date TEXT,startMileage REAL,endMileage REAL,purpose TEXT,notes TEXT,createdAt INTEGER)");
-            createIndexes(d);
         }
         createIndexes(d);
     }
