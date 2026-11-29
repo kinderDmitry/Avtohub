@@ -3,7 +3,7 @@ def stableKeystore=System.getenv("AUTO_HUB_KEYSTORE_PATH")
 android {
  namespace 'com.autohub.app'
  compileSdk 35
- defaultConfig { applicationId 'com.autohub.app'; minSdk 26; targetSdk 35; versionCode 402; versionName '4.2.0' }
+ defaultConfig { applicationId 'com.autohub.app'; minSdk 26; targetSdk 35; versionCode 403; versionName '4.3.0' }
  signingConfigs { stableDebug { if(stableKeystore!=null&&!stableKeystore.isEmpty()){storeFile file(stableKeystore);storePassword System.getenv("AUTO_HUB_KEYSTORE_PASSWORD");keyAlias System.getenv("AUTO_HUB_KEY_ALIAS");keyPassword System.getenv("AUTO_HUB_KEY_PASSWORD")} } }
  buildTypes { debug { if(stableKeystore!=null&&!stableKeystore.isEmpty()) signingConfig signingConfigs.stableDebug } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

@@ -1,4 +1,4 @@
-# AUTO HUB 4.1.0
+# AUTO HUB 4.3.0
 
 Полная production-ориентированная версия AUTO HUB на базе текущего рабочего проекта, расширенная до требований MASTER PROMPT.
 
@@ -28,7 +28,7 @@ Local-first: пользовательские данные хранятся ло
 - GitHub Actions для тестов и APK.
 
 ## Версия
-`4.1.0` / `versionCode 401`
+`4.1.0` / `versionCode 403`
 
 ## CI
 Workflow: `.github/workflows/build.yml`
@@ -72,3 +72,8 @@ Workflow: `.github/workflows/build.yml`
 ## Исправления сборки (hotfix 3)
 - lint: удалён `android:windowLightNavigationBar` из styles.xml (требует API 27, minSdk 26; дефолт false — визуально идентично для тёмной темы);
 - предыдущие hotfix'ы: effectively-final в 9 диалогах, setTrackTintList -> setProgressBackgroundTintList, восстановлен drawable/ic_launcher.xml.
+
+## 4.3.0
+- Added vehicle inspection checklist with six real, user-recorded inspection points and photo attachment.
+- Added trip log with validated odometer ranges, per-trip distance and estimated cost based on recorded cost per kilometre.
+- Added SQLite v5 migration and backup/restore support for inspections and trips.

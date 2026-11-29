@@ -13,7 +13,7 @@ import java.util.Locale;
 /** Local-first persistent store. All business records are scoped by vehicleId. */
 public final class AutoDb extends SQLiteOpenHelper {
     static final String DB = "autohub.db";
-    static final int V = 4;
+    static final int V = 5;
 
     public AutoDb(Context c) { super(c, DB, null, V); }
 
@@ -34,6 +34,8 @@ public final class AutoDb extends SQLiteOpenHelper {
         d.execSQL("CREATE TABLE part(id INTEGER PRIMARY KEY AUTOINCREMENT,vehicleId INTEGER,name TEXT,brand TEXT,partNumber TEXT,quantity REAL,price REAL,purchaseDate TEXT,supplier TEXT,note TEXT,serviceId INTEGER)");
         d.execSQL("CREATE TABLE service_center(id INTEGER PRIMARY KEY AUTOINCREMENT,vehicleId INTEGER,name TEXT,address TEXT,phone TEXT,website TEXT,note TEXT)");
         d.execSQL("CREATE TABLE activity(id INTEGER PRIMARY KEY AUTOINCREMENT,vehicleId INTEGER,kind TEXT,title TEXT,detail TEXT,date TEXT,time TEXT,createdAt INTEGER)");
+        d.execSQL("CREATE TABLE inspection(id INTEGER PRIMARY KEY AUTOINCREMENT,vehicleId INTEGER NOT NULL,date TEXT,mileage REAL,checks TEXT,notes TEXT,photo TEXT,createdAt INTEGER)");
+        d.execSQL("CREATE TABLE trip(id INTEGER PRIMARY KEY AUTOINCREMENT,vehicleId INTEGER NOT NULL,date TEXT,startMileage REAL,endMileage REAL,purpose TEXT,notes TEXT,createdAt INTEGER)");
         d.execSQL("CREATE TABLE app_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
         createIndexes(d);
     }
@@ -51,6 +53,11 @@ public final class AutoDb extends SQLiteOpenHelper {
             d.execSQL("CREATE TABLE IF NOT EXISTS app_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
             createIndexes(d);
         }
+        if (oldVersion < 5) {
+            d.execSQL("CREATE TABLE IF NOT EXISTS inspection(id INTEGER PRIMARY KEY AUTOINCREMENT,vehicleId INTEGER NOT NULL,date TEXT,mileage REAL,checks TEXT,notes TEXT,photo TEXT,createdAt INTEGER)");
+            d.execSQL("CREATE TABLE IF NOT EXISTS trip(id INTEGER PRIMARY KEY AUTOINCREMENT,vehicleId INTEGER NOT NULL,date TEXT,startMileage REAL,endMileage REAL,purpose TEXT,notes TEXT,createdAt INTEGER)");
+            createIndexes(d);
+        }
     }
 
     private void createIndexes(SQLiteDatabase d) {
@@ -60,7 +67,9 @@ public final class AutoDb extends SQLiteOpenHelper {
             "CREATE INDEX IF NOT EXISTS idx_expense_vehicle_date ON expense(vehicleId,date)",
             "CREATE INDEX IF NOT EXISTS idx_reminder_vehicle_date ON reminder(vehicleId,date)",
             "CREATE INDEX IF NOT EXISTS idx_document_vehicle_expiry ON document(vehicleId,expiryDate)",
-            "CREATE INDEX IF NOT EXISTS idx_activity_vehicle_created ON activity(vehicleId,createdAt)"
+            "CREATE INDEX IF NOT EXISTS idx_activity_vehicle_created ON activity(vehicleId,createdAt)",
+            "CREATE INDEX IF NOT EXISTS idx_inspection_vehicle_date ON inspection(vehicleId,date)",
+            "CREATE INDEX IF NOT EXISTS idx_trip_vehicle_date ON trip(vehicleId,date)"
         };
         for (String sql : indexes) d.execSQL(sql);
     }

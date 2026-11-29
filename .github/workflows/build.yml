@@ -40,6 +40,7 @@ jobs:
       test -n "$SDKMANAGER"
       yes | "$SDKMANAGER" --licenses >/dev/null || true
       "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
    - name: Validate Android resources
      run: |
       python3 - <<'PY'
@@ -66,11 +67,11 @@ jobs:
       test -s "$APK"
       unzip -t "$APK" >/dev/null
       BADGING="$($ANDROID_SDK_ROOT/build-tools/35.0.0/aapt dump badging "$APK")"
-      echo "$BADGING" | grep -F "package: name='com.autohub.app' versionCode='402' versionName='4.2.0'"
+      echo "$BADGING" | grep -F "package: name='com.autohub.app' versionCode='403' versionName='4.3.0'"
       "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose "$APK"
       "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | tee app/build/outputs/apk/debug/signing-certificate.txt
       sha256sum "$APK" > app/build/outputs/apk/debug/apk-sha256.txt
-      cp "$APK" app/build/outputs/apk/debug/AUTO_HUB-v4.2.0.apk
+      cp "$APK" app/build/outputs/apk/debug/AUTO_HUB-v4.3.0.apk
    - uses: actions/upload-artifact@v4
      name: Upload APK artifact
      with:
