@@ -27,8 +27,11 @@ jobs:
           test -d "$SOURCE"
           test -f "$SOURCE/app/build.gradle"
           test -f "$SOURCE/settings.gradle"
+          cp .github/workflows/build.yml "$RUNNER_TEMP/build-workflow.yml"
           rm -rf app/src
           cp -a "$SOURCE/." "$GITHUB_WORKSPACE/"
+          mkdir -p .github/workflows
+          cp "$RUNNER_TEMP/build-workflow.yml" .github/workflows/build.yml
           rm -f Avtohub-5.0.zip
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
