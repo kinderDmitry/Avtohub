@@ -4,7 +4,7 @@ on:
   branches: [main]
  workflow_dispatch:
 permissions:
- contents: read
+ contents: write
 jobs:
  build:
   runs-on: ubuntu-latest
@@ -15,6 +15,28 @@ jobs:
    AUTO_HUB_KEY_PASSWORD: ${{ secrets.AUTO_HUB_KEY_PASSWORD }}
   steps:
    - uses: actions/checkout@v5
+   - name: Import supplied AUTO HUB 5.0 archive unchanged
+     env:
+      ARCHIVE_URL: 'https://sdmntpreastus2.oaiusercontent.com/files/00000000-d1f8-81f6-9742-87cad43b7724/raw?se=2026-12-03T16%3A21%3A06Z&sp=r&sv=2026-06-06&sr=b&scid=61197dc8-e61d-574e-851c-fbd48a0c3c3f&skoid=dd316919-ffbf-4550-9c54-dfc99a8c3c3f&sktid=a48cca56-e6da-484e-a814-9c849652bcb3&skt=2026-12-02T19%3A53%3A53Z&ske=2026-12-03T19%3A53%3A53Z&sks=b&skv=2026-06-06&sig=8chCH5KRb/osP0ltcjyV9orQddLjJqB0lBI%2BUYilOhY%3D'
+     shell: bash
+     run: |
+      set -euo pipefail
+      ARCHIVE="$RUNNER_TEMP/Avtohub-5.0.zip"
+      EXTRACT="$RUNNER_TEMP/autohub-5.0"
+      curl --fail --location --retry 2 --retry-delay 1 "$ARCHIVE_URL" --output "$ARCHIVE"
+      unzip -t "$ARCHIVE"
+      mkdir -p "$EXTRACT"
+      unzip -q "$ARCHIVE" -d "$EXTRACT"
+      test -f "$EXTRACT/Avtohub-main/app/build.gradle"
+      rm -rf app/src
+      cp -a "$EXTRACT/Avtohub-main/." .
+      git add -A
+      if ! git diff --cached --quiet; then
+       git config user.name "github-actions[bot]"
+       git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+       git commit -m "feat: import AUTO HUB 5.0 archive unchanged"
+       git push origin HEAD:main
+      fi
    - uses: actions/setup-java@v5
      with: {distribution: temurin, java-version: '17'}
    - uses: gradle/actions/setup-gradle@v4
@@ -41,6 +63,10 @@ jobs:
       yes | "$SDKMANAGER" --licenses >/dev/null || true
       "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+   - name: Check web assets
+     run: |
+      for f in app/src/main/assets/www/js/*.js; do node --check "$f"; done
+      echo "Web assets syntax: OK"
    - name: Validate Android resources
      run: |
       python3 - <<'PY'
@@ -67,17 +93,17 @@ jobs:
       test -s "$APK"
       unzip -t "$APK" >/dev/null
       BADGING="$($ANDROID_SDK_ROOT/build-tools/35.0.0/aapt dump badging "$APK")"
-      echo "$BADGING" | grep -F "package: name='com.autohub.app' versionCode='403' versionName='4.3.0'"
+      echo "$BADGING" | grep -F "package: name='com.autohub.app' versionCode='500' versionName='5.0.0'"
       "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose "$APK"
       "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | tee app/build/outputs/apk/debug/signing-certificate.txt
       sha256sum "$APK" > app/build/outputs/apk/debug/apk-sha256.txt
-      cp "$APK" app/build/outputs/apk/debug/AUTO_HUB-v4.3.0.apk
+      cp "$APK" app/build/outputs/apk/debug/AUTO_HUB-v5.0.0.apk
    - uses: actions/upload-artifact@v4
      name: Upload APK artifact
      with:
-      name: AUTO_HUB-v4.3.0-APK
+      name: AUTO_HUB-v5.0.0-APK
       path: |
-       app/build/outputs/apk/debug/AUTO_HUB-v4.3.0.apk
+       app/build/outputs/apk/debug/AUTO_HUB-v5.0.0.apk
        app/build/outputs/apk/debug/output-metadata.json
        app/build/outputs/apk/debug/signing-certificate.txt
        app/build/outputs/apk/debug/apk-sha256.txt
