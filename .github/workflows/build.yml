@@ -41,8 +41,8 @@ jobs:
           import re
           from pathlib import Path
           gradle = Path("app/build.gradle").read_text()
-          name = re.search(r"versionName\\s+['\\"]([^'\\"]+)['\\"]", gradle)
-          code = re.search(r"versionCode\\s+(\\d+)", gradle)
+          name = re.search(r"versionName\s+['\\"]([^'\\"]+)['\\"]", gradle)
+          code = re.search(r"versionCode\s+(\d+)", gradle)
           if not name or not code:
               raise SystemExit("Cannot read versionName/versionCode from app/build.gradle")
           print(f"name={name.group(1)}")
