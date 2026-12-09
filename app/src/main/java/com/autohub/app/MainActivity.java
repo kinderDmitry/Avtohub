@@ -87,7 +87,9 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
-        s.setTextZoom(100);
+        // учитываем размер шрифта, выбранный в настройках системы (в разумных пределах)
+        float fontScale = getResources().getConfiguration().fontScale;
+        s.setTextZoom(Math.round(Math.max(0.85f, Math.min(1.3f, fontScale)) * 100));
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -218,6 +220,48 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return "";
             }
+        }
+
+        /** Открывает https-ссылку во внешнем браузере (например, сайт проверки штрафов). */
+        @JavascriptInterface
+        public void openUrl(final String url) {
+            if (url == null || !url.startsWith("https://")) return;
+            activity.runOnUiThread(() -> {
+                try {
+                    activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (ActivityNotFoundException ignored) {
+                    // нет приложения для открытия ссылки
+                }
+            });
+        }
+
+        /** Сохраняет настройки проверки штрафов (JSON) и включает проверку раз в 12 часов; пустая строка выключает её. */
+        @JavascriptInterface
+        public void setFinesConfig(String json) {
+            Context app = activity.getApplicationContext();
+            SharedPreferences prefs = app.getSharedPreferences(ReminderWorker.PREFS, Context.MODE_PRIVATE);
+            if (json == null || json.length() < 3) {
+                prefs.edit().remove("fines_cfg").remove("fines_results").apply();
+                FinesWorker.cancel(app);
+                return;
+            }
+            prefs.edit().putString("fines_cfg", json).apply();
+            FinesWorker.schedule(app);
+        }
+
+        /** Запускает проверку штрафов немедленно. */
+        @JavascriptInterface
+        public void checkFinesNow() {
+            FinesWorker.runNow(activity.getApplicationContext());
+        }
+
+        /** Возвращает накопленные ответы источника (JSON-массив) и очищает их. */
+        @JavascriptInterface
+        public String takeFinesResults() {
+            SharedPreferences prefs = activity.getApplicationContext().getSharedPreferences(ReminderWorker.PREFS, Context.MODE_PRIVATE);
+            String result = prefs.getString("fines_results", "[]");
+            prefs.edit().remove("fines_results").apply();
+            return result;
         }
 
         /** Принимает список напоминаний (JSON) и включает фоновую проверку сроков. */
