@@ -119,8 +119,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION_NAME="$(grep -oP "versionName\\s+['\\"]\\K[^'\\"]+" app/build.gradle | head -n1)"
-          VERSION_CODE="$(grep -oP 'versionCode\\s+\\K[0-9]+' app/build.gradle | head -n1)"
+          VERSION_NAME="$(grep -oP "versionName\s+['\\"]\K[^'\\"]+" app/build.gradle | head -n1)"
+          VERSION_CODE="$(grep -oP 'versionCode\s+\K[0-9]+' app/build.gradle | head -n1)"
           test -n "$VERSION_NAME"
           test -n "$VERSION_CODE"
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
