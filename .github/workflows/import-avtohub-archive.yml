@@ -108,6 +108,11 @@ jobs:
     name: Build AUTO HUB APK
     needs: import
     runs-on: ubuntu-latest
+    env:
+      AUTO_HUB_KEYSTORE_BASE64: ${{ secrets.AUTO_HUB_KEYSTORE_BASE64 }}
+      AUTO_HUB_KEYSTORE_PASSWORD: ${{ secrets.AUTO_HUB_KEYSTORE_PASSWORD }}
+      AUTO_HUB_KEY_ALIAS: ${{ secrets.AUTO_HUB_KEY_ALIAS }}
+      AUTO_HUB_KEY_PASSWORD: ${{ secrets.AUTO_HUB_KEY_PASSWORD }}
     steps:
       - name: Checkout updated main
         uses: actions/checkout@v4
@@ -137,6 +142,18 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+
+      - name: Configure stable signing key when supplied
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${AUTO_HUB_KEYSTORE_BASE64:-}" ]; then
+            KEYSTORE="$RUNNER_TEMP/auto-hub-signing.keystore"
+            printf '%s' "$AUTO_HUB_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+            echo "AUTO_HUB_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No stable signing keystore configured; runner debug signing is temporary."
+          fi
 
       - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
@@ -201,8 +218,10 @@ jobs:
           BADGING="$("$SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$APK")"
           echo "$BADGING" | grep -F "package: name='com.autohub.app' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"
           "$SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$SDK_ROOT/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | tee app/build/outputs/apk/debug/signing-certificate.txt
           mkdir -p release
           cp "$APK" "release/AUTO_HUB-v$VERSION_NAME.apk"
+          cp app/build/outputs/apk/debug/signing-certificate.txt release/signing-certificate.txt
           sha256sum "release/AUTO_HUB-v$VERSION_NAME.apk" > "release/AUTO_HUB-v$VERSION_NAME.sha256"
 
       - name: Upload APK artifact
