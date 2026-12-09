@@ -42,6 +42,8 @@
     pickup: { L: 5.30, W: 1.96, clear: 0.27, belt: [1.10, 1.10], wr: 0.39, ww: 0.26, ax: [0.19, 0.82], pillar: 0.45, util: true,
       P: [[0, .84], [.03, .92], [.10, 1.02], [.22, 1.14], [.34, 1.80], [.52, 1.82], [.57, 1.16], [.97, 1.12], [1, 1.02]],
       T: ['hood', 'hood', 'hood', 'ws', 'roof', 'bl', 'bed', 'bed'], seams: [.33, .46, .58] },
+    boxy: { L: 4.5, W: 1.85, clear: 0.24, belt: [1.05, 1.07], wr: 0.37, ww: 0.25, ax: [0.19, 0.81], pillar: 0.50, util: true,
+      P: [[0, .86], [.02, .93], [.10, 1.0], [.26, 1.04], [.33, 1.80], [.90, 1.82], [.93, 1.40], [.97, 1.0], [1, .95]], T: T8, seams: [.38, .50, .64] },
     van: { L: 4.95, W: 1.96, clear: 0.20, belt: [1.0, 1.02], wr: 0.34, ww: 0.215, ax: [0.18, 0.80], pillar: 0.50,
       P: [[0, .70], [.03, .86], [.08, 1.04], [.20, 1.12], [.34, 1.92], [.90, 1.94], [.965, 1.5], [.98, 1.2], [1, 1.0]], T: T8, seams: [.34, .50, .70] }
   };
@@ -62,10 +64,35 @@
     lamp: { amb: 0.95, spec: 0.3, shin: 20, sky: 0, rim: 0, env: 1, base: [196, 22, 34], emit: true },
     plate: { amb: 0.75, spec: 0.1, shin: 8, sky: 0.1, rim: 0, env: 1, base: [236, 236, 230] },
     arch: { amb: 0.12, spec: 0, shin: 4, sky: 0, rim: 0, env: 0.6, base: [4, 4, 5] },
-    line: { line: true, base: [0, 0, 0] }
+    line: { line: true, col: 'rgba(0,0,0,0.55)', w: 1.1 },
+    rail: { line: true, col: 'rgba(52,54,58,0.95)', w: 2.6 },
+    handle: { line: true, col: 'rgba(205,210,216,0.8)', w: 2 }
   };
 
   const L1 = norm([-0.45, 0.75, 0.55]), L2 = norm([0.85, 0.15, 0.45]);
+
+  /* Подгоняет базовый тип кузова под реальные габариты модели: d = {L, W, H, wb, flags}. */
+  function derive(base, d) {
+    if (!d || !d.L) return base;
+    const key = [d.L, d.W, d.H, d.wb, d.flags && d.flags.hi, d.flags && d.flags.lo].join('|');
+    base._d = base._d || {};
+    if (base._d[key]) return base._d[key];
+    const hmax = Math.max.apply(null, base.P.map(function (p) { return p[1]; }));
+    const k = (d.H || hmax) / hmax, s = Object.assign({}, base), fl = d.flags || {};
+    s.L = d.L; s.W = d.W || base.W;
+    s.P = base.P.map(function (p) { return [p[0], p[1] * k]; });
+    s.belt = [base.belt[0] * k, base.belt[1] * k];
+    s.clear = clamp(base.clear * Math.sqrt(k) * (fl.hi ? 1.18 : 1) * (fl.lo ? 0.82 : 1), 0.11, 0.34);
+    s.wr = clamp(base.wr * Math.pow(k, 0.5) * Math.pow(d.L / base.L, 0.25), 0.28, 0.42);
+    s.ww = base.ww * (s.W / base.W);
+    const wb0 = (base.ax[1] - base.ax[0]) * base.L, ov = (base.ax[0] * base.L) / (base.L - wb0);
+    const wb = d.wb || wb0 * (d.L / base.L), fo = (d.L - wb) * ov;
+    s.ax = [fo / d.L, (fo + wb) / d.L];
+    s._top = null; s._d = null; s.hmax = null;
+    buildTop(s);
+    base._d[key] = s;
+    return s;
+  }
 
   /* ---------- Профиль ---------- */
   function buildTop(spec) {
@@ -176,11 +203,12 @@
   }
 
   function buildMesh(opt) {
-    const spec = SPECS[opt.body] || SPECS.sedan;
+    const spec = derive(SPECS[opt.body] || SPECS.sedan, opt.dims);
     if (!spec._top) buildTop(spec);
+    const fl = opt.flags || {};
     const style = opt.style || { grille: 'trap', lights: 'slim' };
     const items = [];
-    const N = 54, S = [];
+    const N = opt.n || 54, S = [];
     for (let i = 0; i <= N; i++) S.push((1 - Math.cos(Math.PI * i / N)) / 2);
     const rings = S.map(function (s) { return ring(spec, s); });
 
@@ -216,6 +244,10 @@
         for (let k = 0; k < (n || 12); k++) { const a = (k / (n || 12)) * Math.PI * 2; pts.push([x, yb + cy * h + Math.sin(a) * r * h, (cz + Math.cos(a) * r * 1.6) * w]); }
         return mkPoly(pts, mat, null, [dir, 0, 0]);
       };
+      const pg = function (pts, mat, off) {
+        const x = X + dir * (off || 0);
+        return mkPoly(pts.map(function (p) { return [x, yb + p[0] * h, p[1] * w]; }), mat, null, [dir, 0, 0]);
+      };
       if (front) {
         const g = style.grille;
         if (g !== 'blank') {
@@ -227,10 +259,27 @@
             for (let k = 0; k < 7; k++) polys.push(q(.34, .72, -.46 + k * .134, -.46 + k * .134 + .085, 'trim', .002));
           } else if (g === 'slats') {
             polys.push(tq(.38, .72, -.42, .42, -.46, .46, 'trim', .002), q(.52, .56, -.40, .40, 'chrome', .004), q(.62, .66, -.42, .42, 'chrome', .004));
+          } else if (g === 'tiger') {
+            polys.push(pg([[.38, -.30], [.38, .30], [.46, .40], [.70, .34], [.70, -.34], [.46, -.40]], 'trim', .002), q(.545, .565, -.34, .34, 'chrome', .004));
+          } else if (g === 'spindle') {
+            polys.push(pg([[.32, -.34], [.32, .34], [.52, .14], [.72, .40], [.72, -.40], [.52, -.14]], 'trim', .002));
+          } else if (g === 'cascade') {
+            polys.push(tq(.30, .72, -.42, .42, -.48, .48, 'trim', .002));
+            for (let k = -3; k <= 3; k++) polys.push(q(.32, .70, k * .12 - .008, k * .12 + .008, 'chrome', .004));
+          } else if (g === 'diag') {
+            polys.push(tq(.38, .70, -.40, .40, -.46, .46, 'trim', .002), pg([[.40, -.38], [.44, -.38], [.68, .38], [.64, .38]], 'chrome', .004));
+          } else if (g === 'vw') {
+            polys.push(tq(.40, .70, -.40, .40, -.46, .46, 'trim', .002), q(.52, .545, -.42, .42, 'chrome', .004), q(.58, .595, -.43, .43, 'chrome', .004));
+          } else if (g === 'xface') {
+            polys.push(tq(.38, .72, -.44, .44, -.48, .48, 'trim', .002), pg([[.40, -.36], [.46, -.36], [.70, .36], [.64, .36]], 'chrome', .004), pg([[.40, .36], [.46, .36], [.70, -.36], [.64, -.36]], 'chrome', .004));
           } else {
             polys.push(tq(.40, .70, -.40, .40, -.46, .46, 'trim', .002));
           }
-          polys.push(circle(.56, 0, .045, 'chrome', .006, 10));
+          const em = style.emblem || 'ring';
+          if (em === 'star') polys.push(circle(.58, 0, .07, 'chrome', .006, 14), circle(.58, 0, .048, 'trim', .007, 14));
+          else if (em === 'diamond') polys.push(pg([[.50, 0], [.58, -.11], [.66, 0], [.58, .11]], 'chrome', .006));
+          else if (em === 'roundel') polys.push(circle(.56, 0, .05, 'trim', .006, 14), circle(.56, 0, .036, 'chrome', .007, 14));
+          else polys.push(circle(.56, 0, .045, 'chrome', .006, 10));
         } else {
           polys.push(tq(.46, .62, -.30, .30, -.34, .34, 'trim', .002));
         }
@@ -325,129 +374,216 @@
       items.push(item(faces.map(function (f) { return mkPoly(f[0], 'paint', null, f[1]); }), 0.35, [xm, ym, sd * (W2 + 0.05)]));
     });
 
+    const addBox = function (x0, x1, y0, y1, z0, z1, mat, bias) {
+      const V = function (a, b, c) { return [a ? x1 : x0, b ? y1 : y0, c ? z1 : z0]; };
+      const fs = [[[V(0, 0, 0), V(1, 0, 0), V(1, 1, 0), V(0, 1, 0)], [0, 0, -1]], [[V(0, 0, 1), V(1, 0, 1), V(1, 1, 1), V(0, 1, 1)], [0, 0, 1]],
+        [[V(0, 1, 0), V(1, 1, 0), V(1, 1, 1), V(0, 1, 1)], [0, 1, 0]], [[V(0, 0, 0), V(0, 0, 1), V(0, 1, 1), V(0, 1, 0)], [-1, 0, 0]], [[V(1, 0, 0), V(1, 0, 1), V(1, 1, 1), V(1, 1, 0)], [1, 0, 0]]];
+      const it = item(fs.map(function (f) { return mkPoly(f[0], mat, null, f[1]); }), bias || 0.3, [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]);
+      if (it) items.push(it);
+    };
+    const roofS = [spec.P[4][0], spec.P[5][0]];
+    // рейлинги на крыше
+    if (fl.rails !== undefined ? fl.rails : (opt.body === 'wagon' || opt.body === 'suv')) {
+      const sa = roofS[0] + 0.03, sb = roofS[1] - 0.03, sm = (sa + sb) / 2, zr = (spec.W / 2) * widthAt(sm) * 0.50;
+      [-1, 1].forEach(function (sd) {
+        const poly = { v: [[sx(sa), topAt(spec, sa) + 0.012, sd * zr], [sx(sb), topAt(spec, sb) + 0.012, sd * zr]], n: [0, 1, 0], c: [sx(sm), topAt(spec, sm) + 0.012, sd * zr], mat: 'rail' };
+        items.push({ polys: [poly], c: poly.c, bias: 0.3 });
+      });
+    }
+    // спойлер на крышке багажника
+    if (fl.spoiler) {
+      const s0 = 0.915, y0 = topAt(spec, s0) + 0.015;
+      addBox(sx(0.975), sx(0.905), y0, y0 + 0.055, -spec.W * 0.34, spec.W * 0.34, 'paint', 0.3);
+    }
+    // двери: ручки
+    const hs = [spec.seams[0] + 0.045, (spec.seams[1] || spec.seams[0] + 0.14) + 0.045];
+    hs.forEach(function (hsx) {
+      const hr = ring(spec, hsx), hy = hr[5][1] - 0.075, hz = hr[3][2] + 0.006;
+      [-1, 1].forEach(function (sd) {
+        const poly = { v: [[sx(hsx), hy, sd * hz], [sx(hsx - 0.035), hy, sd * hz]], n: [0, 0, sd], c: [sx(hsx - 0.017), hy, sd * hz], mat: 'handle' };
+        items.push({ polys: [poly], c: poly.c, bias: 0.3 });
+      });
+    });
+    // задняя часть: запаска и выхлоп
+    const rr = rings[N], rx = rr[0][0] - 0.012, ryb = rr[0][1], ryt = rr[9][1];
+    const rdisc = function (r, mat, off, n) {
+      const yc = (ryb + ryt) / 2 + 0.08, pts = [];
+      for (let k = 0; k < (n || 20); k++) { const a = (k / (n || 20)) * Math.PI * 2; pts.push([rx - off, yc + Math.sin(a) * r, Math.cos(a) * r]); }
+      return mkPoly(pts, mat, null, [-1, 0, 0]);
+    };
+    if (fl.spare !== undefined ? fl.spare : opt.body === 'boxy') {
+      const r = Math.min(0.34, (ryt - ryb) * 0.42);
+      items.push(item([rdisc(r, 'tire', 0), rdisc(r * 0.62, 'rim', 0.004), rdisc(r * 0.18, 'chrome', 0.007, 10)], 0.4, [rx, (ryb + ryt) / 2 + 0.08, 0]));
+    }
+    if (!style.ev) {
+      [-1, 1].forEach(function (sd) {
+        const pts = [], yc = ryb + 0.055;
+        [[0.034, 'chrome'], [0.022, 'trim']].forEach(function (rm, idx) {
+          const ps = [];
+          for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; ps.push([rx - 0.004 - idx * 0.003, yc + Math.sin(a) * rm[0], sd * spec.W * 0.2 + Math.cos(a) * rm[0] * 1.4]); }
+          pts.push(mkPoly(ps, rm[1], null, [-1, 0, 0]));
+        });
+        items.push(item(pts, 0.4, [rx, yc, sd * spec.W * 0.2]));
+      });
+    }
     return { items: items, spec: spec, paint: hexToRgb(opt.color) };
   }
 
-  /* ---------- Освещение ---------- */
-  function shade(mat, n, V, paint) {
-    const m = MATS[mat];
-    const base = m.base || paint;
-    if (m.emit) return [base[0] * 0.9, base[1] * 0.9, base[2] * 0.9];
-    const lum = (0.3 * base[0] + 0.59 * base[1] + 0.11 * base[2]) / 255;
-    const d1 = Math.max(0, dot(n, L1)), d2 = Math.max(0, dot(n, L2));
-    const env = m.env * (0.86 + 0.18 * n[1]);
-    const dark = mat === 'paint' ? clamp((0.30 - lum) / 0.30, 0, 1) : 0;
-    const k = (m.amb + 0.66 * d1 + 0.28 * d2) * env;
-    const H = norm([L1[0] + V[0], L1[1] + V[1], L1[2] + V[2]]);
-    const sp = Math.pow(Math.max(0, dot(n, H)), m.shin) * m.spec * (1 + dark * 0.9);
-    const sky = Math.pow(Math.max(0, n[1]), 2) * m.sky * (1 + dark * 2.4) * 255;
-    const nv = Math.max(0, dot(n, V));
-    const rim = Math.pow(1 - nv, 3) * m.rim * (1 + dark * 1.2) * (1 - clamp(n[1] * 1.4, 0, 1));
-    return [
-      base[0] * k + sp * 255 + sky * 0.80 + rim * 255 + dark * 14,
-      base[1] * k + sp * 255 + sky * 0.82 + rim * 112 + dark * 14,
-      base[2] * k + sp * 255 + sky * 0.88 + rim * 12 + dark * 16
-    ];
-  }
-  const rgb = function (c) { return 'rgb(' + clamp(Math.round(c[0]), 0, 255) + ',' + clamp(Math.round(c[1]), 0, 255) + ',' + clamp(Math.round(c[2]), 0, 255) + ')'; };
+  /* ---------- Подготовка данных для быстрого рендера ---------- */
+  const MAT_KEYS = Object.keys(MATS), MIDX = {};
+  MAT_KEYS.forEach(function (k, i) { MIDX[k] = i; });
+  const MP = MAT_KEYS.map(function (k) { return MATS[k]; });
+  const HH = norm([L1[0], L1[1], L1[2] + 1]);
 
-  /* ---------- Рендер ---------- */
+  function flatten(mesh) {
+    const its = mesh.items, nI = its.length;
+    let nP = 0, nV = 0;
+    its.forEach(function (it) { nP += it.polys.length; it.polys.forEach(function (p) { nV += p.v.length; }); });
+    const F = {
+      nI: nI, nP: nP, V: new Float32Array(nV * 3), vs: new Int32Array(nP + 1), N: new Float32Array(nP * 3), mat: new Uint8Array(nP),
+      ip0: new Int32Array(nI), ipn: new Int32Array(nI), ic: new Float32Array(nI * 3), ib: new Float32Array(nI),
+      keys: new Float32Array(nI), vis: new Uint8Array(nP), tn: new Float32Array(nP * 3)
+    };
+    let pi = 0, vi = 0;
+    its.forEach(function (it, ii) {
+      F.ip0[ii] = pi; F.ipn[ii] = it.polys.length; F.ib[ii] = it.bias;
+      F.ic[ii * 3] = it.c[0]; F.ic[ii * 3 + 1] = it.c[1]; F.ic[ii * 3 + 2] = it.c[2];
+      it.polys.forEach(function (p) {
+        F.vs[pi] = vi; F.mat[pi] = MIDX[p.mat];
+        F.N[pi * 3] = p.n[0]; F.N[pi * 3 + 1] = p.n[1]; F.N[pi * 3 + 2] = p.n[2];
+        p.v.forEach(function (v) { F.V[vi * 3] = v[0]; F.V[vi * 3 + 1] = v[1]; F.V[vi * 3 + 2] = v[2]; vi++; });
+        pi++;
+      });
+    });
+    F.vs[nP] = vi;
+    mesh.F = F;
+    const pc = mesh.paint;
+    mesh.lum = (0.3 * pc[0] + 0.59 * pc[1] + 0.11 * pc[2]) / 255;
+    return mesh;
+  }
+
+  const clamp255 = function (v) { return v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0; };
+  const PX = new Float32Array(64), PY = new Float32Array(64);
+
+  /* Освещение: источник ключевого света сверху-слева, заполняющий справа, оранжевая контровая подсветка по краям. */
+  function shadeStr(mi, nx, ny, nz, paint, lum) {
+    const m = MP[mi], base = m.base || paint;
+    if (m.emit) return 'rgb(' + ((base[0] * 0.9) | 0) + ',' + ((base[1] * 0.9) | 0) + ',' + ((base[2] * 0.9) | 0) + ')';
+    const d1 = Math.max(0, nx * L1[0] + ny * L1[1] + nz * L1[2]), d2 = Math.max(0, nx * L2[0] + ny * L2[1] + nz * L2[2]);
+    const env = m.env * (0.86 + 0.18 * ny);
+    const dark = mi === 0 ? clamp((0.30 - lum) / 0.30, 0, 1) : 0;
+    const k = (m.amb + 0.66 * d1 + 0.28 * d2) * env;
+    const dh = Math.max(0, nx * HH[0] + ny * HH[1] + nz * HH[2]);
+    const sp = Math.pow(dh, m.shin) * m.spec * (1 + dark * 0.9) * 255;
+    const sky = ny > 0 ? ny * ny * m.sky * (1 + dark * 2.4) * 255 : 0;
+    const rim = Math.pow(1 - Math.max(0, nz), 3) * m.rim * (1 + dark * 1.2) * (1 - clamp(ny * 1.4, 0, 1)) * 255;
+    return 'rgb(' + clamp255(base[0] * k + sp + sky * 0.80 + rim + dark * 14) + ',' + clamp255(base[1] * k + sp + sky * 0.82 + rim * 0.44 + dark * 14) + ',' + clamp255(base[2] * k + sp + sky * 0.88 + rim * 0.05 + dark * 16) + ')';
+  }
+
   function drawScene(ctx, W, H, mesh, yaw, pitch, dpr) {
-    const spec = mesh.spec;
-    ctx.clearRect(0, 0, W, H);
+    const spec = mesh.spec, F = mesh.F;
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
-
     const D = 10, cx = W / 2, cy = H * 0.60;
     if (!spec.hmax) spec.hmax = Math.max.apply(null, spec.P.map(function (p) { return p[1]; }));
     const f = Math.min((0.72 * W * D) / spec.L, (0.64 * H * D) / spec.hmax);
-    const cy0 = Math.cos(yaw), sy0 = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), TY = 0.62;
-    const rot = function (p, trans) {
-      const y = p[1] - (trans ? TY : 0);
-      const x1 = p[0] * cy0 + p[2] * sy0, z1 = -p[0] * sy0 + p[2] * cy0;
-      return [x1, y * cp - z1 * sp, y * sp + z1 * cp];
-    };
-    const proj = function (q) { const dz = D - q[2], k = f / dz; return [cx + q[0] * k, cy - q[1] * k, dz]; };
+    const cyw = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), TY = 0.62;
 
-    // пол: оранжевое свечение, кольцо-подиум и тень
-    const fl = proj(rot([0, 0, 0], true));
-    const ratio = Math.max(0.12, sp * 1.0 + 0.04);
-    const kx = f / fl[2];
+    // пол: оранжевое свечение, кольцо-подиум, тень
+    const flY = cy + (TY * cp) * f / (D + TY * sp), kx = f / (D + TY * sp);
+    const ratio = Math.max(0.12, sp + 0.04);
     ctx.save();
-    ctx.translate(fl[0], fl[1]);
+    ctx.translate(cx, flY);
     ctx.scale(1, ratio);
     const gR = W * 0.5;
     let gr = ctx.createRadialGradient(0, 0, 0, 0, 0, gR);
-    gr.addColorStop(0, 'rgba(255,106,0,0.42)');
-    gr.addColorStop(0.5, 'rgba(255,106,0,0.15)');
-    gr.addColorStop(1, 'rgba(255,106,0,0)');
+    gr.addColorStop(0, 'rgba(255,106,0,0.42)'); gr.addColorStop(0.5, 'rgba(255,106,0,0.15)'); gr.addColorStop(1, 'rgba(255,106,0,0)');
     ctx.fillStyle = gr;
-    ctx.beginPath(); ctx.arc(0, 0, gR, 0, Math.PI * 2); ctx.fill();
-    ctx.lineWidth = 2.2 / ratio * 0.45;
+    ctx.beginPath(); ctx.arc(0, 0, gR, 0, 6.2832); ctx.fill();
+    ctx.lineWidth = 1.0 / ratio * dpr;
     ctx.strokeStyle = 'rgba(255,122,0,0.85)';
     ctx.shadowColor = 'rgba(255,106,0,0.9)'; ctx.shadowBlur = 14 * dpr;
-    ctx.beginPath(); ctx.arc(0, 0, W * 0.43, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, W * 0.43, 0, 6.2832); ctx.stroke();
     ctx.shadowBlur = 0;
-    ctx.lineWidth = 1.2 / ratio * 0.45;
+    ctx.lineWidth = 0.55 / ratio * dpr;
     ctx.strokeStyle = 'rgba(255,122,0,0.28)';
-    ctx.beginPath(); ctx.arc(0, 0, W * 0.485, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, W * 0.485, 0, 6.2832); ctx.stroke();
     gr = ctx.createRadialGradient(0, 0, 0, 0, 0, kx * spec.L * 0.58);
     gr.addColorStop(0, 'rgba(0,0,0,0.92)'); gr.addColorStop(0.75, 'rgba(0,0,0,0.75)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = gr;
-    ctx.beginPath(); ctx.ellipse(0, 0, kx * spec.L * 0.58, kx * spec.W * 0.62, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(0, 0, kx * spec.L * 0.58, kx * spec.W * 0.62, 0, 0, 6.2832); ctx.fill();
     ctx.restore();
 
-    // подготовка и сортировка
-    const list = [];
-    const its = mesh.items;
-    for (let i = 0; i < its.length; i++) {
-      const it = its[i], c = rot(it.c, true);
-      list.push({ it: it, key: (D - c[2]) - it.bias });
+    // проход 1: поворот нормалей, отсечение нелицевых граней, сортировка по глубине
+    const V = F.V, N = F.N, TN = F.tn, vis = F.vis, vs = F.vs;
+    for (let pi = 0; pi < F.nP; pi++) {
+      const nx = N[pi * 3], ny = N[pi * 3 + 1], nz = N[pi * 3 + 2];
+      const nx1 = nx * cyw + nz * syw, nz1 = -nx * syw + nz * cyw;
+      const nyy = ny * cp - nz1 * sp, nzz = ny * sp + nz1 * cp;
+      TN[pi * 3] = nx1; TN[pi * 3 + 1] = nyy; TN[pi * 3 + 2] = nzz;
+      const o = vs[pi] * 3, x = V[o], y = V[o + 1] - TY, z = V[o + 2];
+      const x1 = x * cyw + z * syw, z1 = -x * syw + z * cyw;
+      vis[pi] = (-nx1 * x1 - nyy * (y * cp - z1 * sp) + nzz * (D - (y * sp + z1 * cp))) > 0 ? 1 : 0;
     }
-    list.sort(function (a, b) { return b.key - a.key; });
+    const keys = F.keys, order = [];
+    for (let i = 0; i < F.nI; i++) {
+      if (F.ipn[i] === 1 && !vis[F.ip0[i]]) continue;
+      const x = F.ic[i * 3], y = F.ic[i * 3 + 1] - TY, z = F.ic[i * 3 + 2];
+      keys[i] = (D - (y * sp + (-x * syw + z * cyw) * cp)) - F.ib[i];
+      order.push(i);
+    }
+    order.sort(function (a, b) { return keys[b] - keys[a]; });
 
-    const V = [0, 0, 1];
+    // проход 2: рисование
     ctx.lineJoin = 'round';
-    for (let i = 0; i < list.length; i++) {
-      const polys = list[i].it.polys;
-      for (let j = 0; j < polys.length; j++) {
-        const p = polys[j], m = MATS[p.mat];
-        const n = rot(p.n, false);
-        const v0 = rot(p.v[0], true);
-        if (!m.line) {
-          // отсечение нелицевых граней
-          if (n[0] * (0 - v0[0]) + n[1] * (0 - v0[1]) + n[2] * (D - v0[2]) <= 0) continue;
-        } else if (n[0] * (0 - v0[0]) + n[1] * (0 - v0[1]) + n[2] * (D - v0[2]) <= 0) continue;
-        const pts = [];
-        for (let k = 0; k < p.v.length; k++) pts.push(proj(rot(p.v[k], true)));
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0], pts[0][1]);
-        for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+    const paint = mesh.paint, lum = mesh.lum, grow = 0.75 * dpr;
+    for (let oi = 0; oi < order.length; oi++) {
+      const it = order[oi], p0 = F.ip0[it], pn = p0 + F.ipn[it];
+      for (let pi = p0; pi < pn; pi++) {
+        if (!vis[pi]) continue;
+        const a = vs[pi], b = vs[pi + 1], cntv = b - a;
+        for (let k = 0; k < cntv; k++) {
+          const o = (a + k) * 3, x = V[o], y = V[o + 1] - TY, z = V[o + 2];
+          const x1 = x * cyw + z * syw, z1 = -x * syw + z * cyw;
+          const dz = D - (y * sp + z1 * cp), kk = f / dz;
+          PX[k] = cx + x1 * kk; PY[k] = cy - (y * cp - z1 * sp) * kk;
+        }
+        const mi = F.mat[pi], m = MP[mi];
         if (m.line) {
-          ctx.strokeStyle = 'rgba(0,0,0,0.55)';
-          ctx.lineWidth = Math.max(1, 1.1 * dpr);
+          ctx.beginPath();
+          ctx.moveTo(PX[0], PY[0]);
+          for (let k = 1; k < cntv; k++) ctx.lineTo(PX[k], PY[k]);
+          ctx.strokeStyle = m.col; ctx.lineWidth = Math.max(1, m.w * dpr * 0.8);
           ctx.stroke();
           continue;
         }
+        // вместо обводки (дорогой) слегка раздвигаем вершины от центра: соседние грани перекрываются, швов нет
+        let mx = 0, my = 0;
+        for (let k = 0; k < cntv; k++) { mx += PX[k]; my += PY[k]; }
+        mx /= cntv; my /= cntv;
+        ctx.beginPath();
+        for (let k = 0; k < cntv; k++) {
+          const dx = PX[k] - mx, dy = PY[k] - my, d = Math.sqrt(dx * dx + dy * dy) || 1;
+          const qx = PX[k] + dx / d * grow, qy = PY[k] + dy / d * grow;
+          if (k === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+        }
         ctx.closePath();
-        const col = rgb(shade(p.mat, n, V, mesh.paint));
-        ctx.fillStyle = col;
+        ctx.fillStyle = shadeStr(mi, TN[pi * 3], TN[pi * 3 + 1], TN[pi * 3 + 2], paint, lum);
         ctx.fill();
-        ctx.lineWidth = 0.7 * dpr;
-        ctx.strokeStyle = col;
-        ctx.stroke();
       }
     }
   }
 
-  /* ---------- Контроллер ---------- */
+  /* ---------- Кэш и контроллер ---------- */
   const meshCache = {};
-  function getMesh(opt) {
-    const key = [opt.body, opt.color, (opt.style && opt.style.grille) || '', (opt.style && opt.style.lights) || ''].join('|');
+  function getMesh(opt, low) {
+    const d = opt.dims;
+    const key = [opt.body, opt.color, (opt.style && opt.style.grille) || '', (opt.style && opt.style.lights) || '', (opt.style && opt.style.emblem) || '',
+      d ? [d.L, d.W, d.H, d.wb].join(',') : '', opt.flags ? JSON.stringify(opt.flags) : '', low ? 'l' : 'h'].join('|');
     if (!meshCache[key]) {
       const keys = Object.keys(meshCache);
-      if (keys.length > 12) delete meshCache[keys[0]];
-      meshCache[key] = buildMesh(opt);
+      if (keys.length > 10) delete meshCache[keys[0]];
+      meshCache[key] = flatten(buildMesh(Object.assign({}, opt, { n: low ? 34 : 54 })));
     }
     return meshCache[key];
   }
@@ -455,21 +591,14 @@
   function Viewer(canvas, opt) {
     const self = this;
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', { alpha: false });
     this.opt = opt || {};
-    this.yaw = -0.62;
-    this.pitch = 0.2;
-    this.vel = 0;
+    this.yaw = -0.62; this.pitch = 0.2; this.vel = 0;
     this.auto = this.opt.auto !== false;
-    this.dragging = false;
-    this.idleAt = 0;
-    this.visible = true;
-    this.dead = false;
-    this.last = 0;
-    this.mesh = null;
-    this.dirty = true;
+    this.dragging = false; this.idleAt = 0; this.visible = true; this.dead = false;
+    this.last = 0; this.lastRender = 0; this.mesh = null; this.dirty = true;
+    this.low = false; this.ema = 0; this.frames = 0;
     this.resize();
-
     if (this.opt.interactive !== false) {
       let lastX = 0;
       canvas.style.touchAction = 'pan-y';
@@ -486,10 +615,7 @@
       canvas.addEventListener('pointerup', up);
       canvas.addEventListener('pointercancel', up);
     }
-    if (typeof ResizeObserver !== 'undefined') {
-      this.ro = new ResizeObserver(function () { self.resize(); });
-      this.ro.observe(canvas);
-    }
+    if (typeof ResizeObserver !== 'undefined') { this.ro = new ResizeObserver(function () { self.resize(); }); this.ro.observe(canvas); }
     if (typeof IntersectionObserver !== 'undefined') {
       this.io = new IntersectionObserver(function (en) { self.visible = en[0].isIntersecting; if (self.visible) self.dirty = true; });
       this.io.observe(canvas);
@@ -504,28 +630,41 @@
           if (Math.abs(self.vel) > 0.0004) { self.yaw += self.vel; self.vel *= 0.94; self.dirty = true; }
           else if (self.auto && t > self.idleAt) { self.yaw += dt * 0.42; self.dirty = true; }
         }
-        if (self.dirty) { self.dirty = false; self.render(); }
+        // в покое — не чаще ~30 кадров/с, чтобы экономить батарею
+        if (self.dirty && (self.dragging || t - self.lastRender >= 30)) {
+          self.dirty = false; self.lastRender = t;
+          const t0 = performance.now();
+          self.render();
+          self.adapt(performance.now() - t0);
+        }
       }
       requestAnimationFrame(self.tick);
     };
     requestAnimationFrame(this.tick);
     this.setCar(opt);
   }
+  /* Адаптивное качество: на слабых устройствах упрощаем модель, затем останавливаем автовращение. */
+  Viewer.prototype.adapt = function (ms) {
+    this.frames++;
+    this.ema = this.frames < 4 ? ms : this.ema * 0.9 + ms * 0.1;
+    if (this.frames < 12) return;
+    if (!this.low && this.ema > 17) { this.low = true; this.frames = 0; this.setCar({}); this.resize(); }
+    else if (this.low && this.ema > 28 && this.auto) { this.auto = false; }
+  };
   Viewer.prototype.resize = function () {
     const r = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(2, g.devicePixelRatio || 1);
+    const dpr = Math.min(this.low ? 1.5 : 2, g.devicePixelRatio || 1);
     const w = Math.max(10, Math.round(r.width * dpr)), h = Math.max(10, Math.round(r.height * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
     this.dpr = dpr; this.dirty = true;
   };
   Viewer.prototype.setCar = function (opt) {
     this.opt = Object.assign({}, this.opt, opt || {});
-    this.mesh = getMesh({ body: this.opt.body || 'sedan', color: this.opt.color || '#b9bdc3', style: this.opt.style });
+    this.mesh = getMesh({ body: this.opt.body || 'sedan', color: this.opt.color || '#b9bdc3', style: this.opt.style, dims: this.opt.dims, flags: this.opt.flags }, this.low);
     this.dirty = true;
   };
   Viewer.prototype.render = function () {
-    if (!this.mesh) return;
-    drawScene(this.ctx, this.canvas.width, this.canvas.height, this.mesh, this.yaw, this.pitch, this.dpr);
+    if (this.mesh) drawScene(this.ctx, this.canvas.width, this.canvas.height, this.mesh, this.yaw, this.pitch, this.dpr);
   };
   Viewer.prototype.destroy = function () {
     this.dead = true;
@@ -533,18 +672,35 @@
     if (this.io) this.io.disconnect();
   };
 
+  const snaps = {};
   AH.Car3D = {
     mount: function (canvas, opt) { return new Viewer(canvas, opt); },
     /** Статичный снимок авто (PNG data URL) для миниатюр. */
     snapshot: function (opt, w, h, yaw) {
-      const key = [opt.body, opt.color, opt.style && opt.style.grille, w, h, yaw].join('|');
-      AH.Car3D._snap = AH.Car3D._snap || {};
-      if (AH.Car3D._snap[key]) return AH.Car3D._snap[key];
+      const d = opt.dims;
+      const key = [opt.body, opt.color, opt.style && opt.style.grille, opt.style && opt.style.emblem, d ? [d.L, d.W, d.H, d.wb].join(',') : '', w, h, yaw].join('|');
+      if (snaps[key]) return snaps[key];
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
-      const mesh = getMesh({ body: opt.body || 'sedan', color: opt.color || '#b9bdc3', style: opt.style });
+      const mesh = getMesh({ body: opt.body || 'sedan', color: opt.color || '#b9bdc3', style: opt.style, dims: opt.dims, flags: opt.flags }, true);
       drawScene(c.getContext('2d'), w, h, mesh, yaw == null ? -0.62 : yaw, 0.2, 1);
-      return (AH.Car3D._snap[key] = c.toDataURL('image/png'));
+      return (snaps[key] = c.toDataURL('image/png'));
+    },
+    /** Геометрия силуэта для чертежа: габариты, колёсная база, профиль крыши и днища. */
+    profile: function (opt) {
+      const spec = derive(SPECS[opt.body] || SPECS.sedan, opt.dims);
+      if (!spec._top) buildTop(spec);
+      const hmax = Math.max.apply(null, spec.P.map(function (p) { return p[1]; }));
+      const pts = [];
+      for (let i = 0; i <= 80; i++) {
+        const s = i / 80;
+        pts.push({ s: s, x: spec.L / 2 - s * spec.L, top: topAt(spec, s), bot: botAt(spec, s), belt: lerp(spec.belt[0], spec.belt[1], s), w: spec.W / 2 * widthAt(s) });
+      }
+      return {
+        L: spec.L, W: spec.W, H: hmax, wb: (spec.ax[1] - spec.ax[0]) * spec.L, clear: spec.clear, wr: spec.wr,
+        ax: spec.ax.map(function (a) { return spec.L / 2 - a * spec.L; }), pts: pts,
+        glass: { ws: [spec.P[3][0], spec.P[4][0]], roof: [spec.P[4][0], spec.P[5][0]], bl: [spec.P[5][0], spec.P[6][0]] }
+      };
     }
   };
 })(window);

@@ -17,6 +17,8 @@
     const v = $('#view'), top = keepScroll ? v.scrollTop : 0;
     if (AH.viewer) { AH.viewer.destroy(); AH.viewer = null; }
     v.innerHTML = '';
+    v.classList.remove('vin');
+    if (!keepScroll) { void v.offsetWidth; v.classList.add('vin'); }
     (AH.screens[V.tab] || AH.screens.home)(v);
     tabbar();
     v.scrollTop = top;
@@ -49,37 +51,26 @@
   AH.fab = function (fn) { return h('button', { class: 'fab', type: 'button', 'aria-label': 'Добавить', html: U.ICON.plus, onclick: fn }); };
 
   function updateMileage(c, mileage) {
-    if (mileage > (c.mileage || 0)) { c.mileage = mileage; c.mileageAt = AH.today(); U.toast('Пробег обновлён: ' + km(mileage)); }
+    if (mileage > (c.mileage || 0)) {
+      const jump = mileage - (c.mileage || 0), had = c.mileage;
+      c.mileage = mileage; c.mileageAt = AH.today(); AH.logMileage(c);
+      U.toast(had && jump > 30000 ? 'Пробег вырос сразу на ' + km(jump) + ' — проверьте, нет ли опечатки' : 'Пробег обновлён: ' + km(mileage));
+    }
   }
   function validate(f, extra) {
     const miss = f.missing();
     if (miss.length) { U.toast('Заполните: ' + miss.join(', ')); return false; }
     return extra ? extra() : true;
   }
-  function placesList(carId) {
-    const seen = {};
-    AH.mine(AH.S.works, carId).forEach(function (w) { if (w.place) seen[w.place] = 1; });
-    const dl = $('#dl-places');
-    dl.innerHTML = '';
-    Object.keys(seen).slice(0, 30).forEach(function (p) { dl.appendChild(h('option', { value: p })); });
-  }
-
   /* ---------- Автомобиль ---------- */
   function carSheet(ex) {
     const BODIES = AH.BODIES;
     const c = ex || { brand: '', model: '', year: new Date().getFullYear() - 5, body: 'sedan', colorName: 'Серебристый', colorHex: '#b9bdc3', mileage: '', engine: '', fuelType: 'Бензин', gear: 'Автомат', drive: 'Передний', plate: '', vin: '', note: '', photoId: '' };
     let bodyTouched = !!ex, color = { name: c.colorName, hex: c.colorHex }, pv = null;
-    const bdl = $('#dl-brands');
-    if (!bdl.children.length) AH.brandList().forEach(function (b) { bdl.appendChild(h('option', { value: b })); });
-    const fillModels = function (brand) {
-      const dl = $('#dl-models');
-      dl.innerHTML = '';
-      AH.modelsFor(brand).forEach(function (m) { dl.appendChild(h('option', { value: m })); });
-    };
-    fillModels(c.brand);
+    let yearTouched = !!ex;
     const f1 = U.form([
-      { k: 'brand', label: 'Марка', req: true, list: 'dl-brands', ph: 'Например, Toyota' },
-      { k: 'model', label: 'Модель', req: true, list: 'dl-models', ph: 'Например, Camry' },
+      { k: 'brand', label: 'Марка', req: true, cap: 'words', ph: 'Начните вводить: Toyota, Лада…', ac: function (q) { return AH.suggestBrands(q); }, onPick: function () { f1.refs.model.focus(); } },
+      { k: 'model', label: 'Модель', req: true, cap: 'words', ph: 'Начните вводить: Camry, Vesta…', ac: function (q) { return AH.suggestModels(f1.refs.brand.value, q); } },
       { k: 'year', label: 'Год выпуска', type: 'int', half: true },
       { k: 'body', label: 'Тип кузова', type: 'select', half: true, opts: Object.keys(BODIES).map(function (k) { return { v: k, n: BODIES[k] }; }) }
     ], c);
@@ -90,7 +81,7 @@
       { k: 'drive', label: 'Привод', type: 'select', half: true, opts: ['Передний', 'Задний', 'Полный'] },
       { k: 'mileage', label: 'Пробег, км', type: 'num', req: true, half: true },
       { k: 'plate', label: 'Госномер', half: true, ph: 'А123ВС 77' },
-      { k: 'vin', label: 'VIN', ph: '17 символов', half: true },
+      { k: 'vin', label: 'VIN', ph: '17 символов', cap: 'characters', half: true },
       { k: 'note', label: 'Заметка', type: 'textarea', rows: 2, ph: 'Размер шин, масло, особенности…' },
       { k: 'photoId', label: 'Своё фото (необязательно)', type: 'photos', max: 1, hint: 'Если добавить фото, его можно показывать вместо 3D-модели.' }
     ], c);
@@ -99,11 +90,35 @@
     const canvas = h('canvas');
     const cname = h('div', { class: 'colorname' }, 'Цвет: ' + color.name);
     const sw = h('div', { class: 'sw' });
+    const recog = h('div', { class: 'recog' }), vinNote = h('div', { class: 'recog' });
+    f1.el.querySelector('[data-k=model]').after(recog);
+    f2.el.querySelector('[data-k=vin]').after(vinNote);
+    const fm = function (n) { return String(n).replace('.', ','); };
     const upd = function () {
-      const b = f1.refs.brand.value, m = f1.refs.model.value;
-      if (!bodyTouched) { const bd = AH.bodyFor(b, m); if (bd) f1.refs.body.value = bd; }
-      if (pv) pv.setCar({ body: f1.refs.body.value, color: color.hex, style: AH.brandStyle(b) });
+      const b = f1.refs.brand.value, m = f1.refs.model.value, cb = AH.canonBrand(b), known = AH.bodyFor(b, m);
+      if (!bodyTouched && known) f1.refs.body.value = known;
+      const body = f1.refs.body.value, d = AH.dimsFor(b, m);
+      let msg = '', cls = 'recog';
+      if (cb && known && known === body) {
+        msg = '✓ Распознано: ' + cb + ' ' + m + ' — ' + AH.BODIES[known].toLowerCase() + (d ? ', ' + fm(d.L) + ' × ' + fm(d.W) + ' × ' + fm(d.H) + ' м, колёсная база ' + fm(d.wb) + ' м' : '');
+        cls += ' ok';
+      } else if (cb && known) { msg = 'Выбран другой тип кузова — модель будет типовой для него.'; cls += ' warn'; }
+      else if (cb && m.trim()) { msg = 'Такой модели нет в каталоге: выберите тип кузова вручную, модель будет типовой для него.'; cls += ' warn'; }
+      else if (b.trim() && !cb) { msg = 'Марки нет в каталоге: выберите тип кузова вручную.'; cls += ' warn'; }
+      recog.className = cls; recog.textContent = msg;
+      if (pv) pv.setCar(AH.carStyleOpts({ brand: b, model: m, body: body, colorHex: color.hex }));
     };
+    f2.refs.vin.addEventListener('input', function () {
+      const raw = f2.refs.vin.value.trim(), dv = AH.decodeVin(raw);
+      if (dv) {
+        vinNote.className = 'recog ok';
+        vinNote.textContent = 'VIN распознан: ' + (dv.brand || 'марка не определена') + (dv.year ? ', модельный год ≈ ' + dv.year : '');
+        if (dv.brand && !f1.refs.brand.value.trim()) { f1.refs.brand.value = dv.brand; upd(); }
+        if (dv.year && !yearTouched) f1.refs.year.value = dv.year;
+      } else if (raw.length >= 17) { vinNote.className = 'recog warn'; vinNote.textContent = 'VIN не похож на корректный: нужно 17 символов, без букв I, O, Q.'; }
+      else { vinNote.className = 'recog'; vinNote.textContent = ''; }
+    });
+    f1.refs.year.addEventListener('input', function () { yearTouched = true; });
     const drawSw = function () {
       sw.innerHTML = '';
       AH.COLORS.forEach(function (col) {
@@ -119,7 +134,7 @@
       sw.appendChild(lab);
     };
     drawSw();
-    f1.refs.brand.addEventListener('input', function () { fillModels(f1.refs.brand.value); upd(); });
+    f1.refs.brand.addEventListener('input', upd);
     f1.refs.model.addEventListener('input', upd);
     f1.refs.body.addEventListener('change', function () { bodyTouched = true; upd(); });
 
@@ -136,12 +151,13 @@
           label: ex ? 'Сохранить' : 'Добавить', kind: 'primary', onClick: function (sh) {
             if (!validate({ missing: function () { return f1.missing().concat(f2.missing()); } })) return;
             const a = f1.values(), b = f2.values();
-            const brand = AH.canonBrand(a.brand) || a.brand, car = ex || { id: AH.uid(), createdAt: Date.now() };
+            const brand = AH.canonBrand(a.brand) || a.brand, car = ex || { id: AH.uid(), createdAt: Date.now() }, prevKm = ex ? ex.mileage : null;
             Object.assign(car, { brand: brand, model: a.model, year: a.year || '', body: a.body, colorName: color.name, colorHex: color.hex },
               { engine: b.engine, fuelType: b.fuelType, gear: b.gear, drive: b.drive, mileage: b.mileage, plate: b.plate, vin: b.vin, note: b.note, photoId: b.photoId });
+            if (prevKm !== car.mileage) { car.mileageAt = AH.today(); AH.logMileage(car); }
             if (car.photoId && car.usePhoto == null) car.usePhoto = true;
             if (!car.photoId) car.usePhoto = false;
-            if (!ex) { AH.S.cars.push(car); }
+            if (!ex) { AH.S.cars.push(car); AH.seedPassport(car); }
             AH.S.active = car.id;
             f1.commit(); f2.commit();
             AH.save(); sh.close(); V.tab = 'home'; AH.render();
@@ -150,7 +166,7 @@
         }
       ]
     });
-    pv = AH.Car3D.mount(canvas, { body: c.body, color: color.hex, style: AH.brandStyle(c.brand) });
+    pv = AH.Car3D.mount(canvas, AH.carStyleOpts({ brand: c.brand, model: c.model, body: c.body, colorHex: color.hex }));
     upd();
     return s;
   }
@@ -163,7 +179,7 @@
       actions: [{
         label: 'Сохранить', onClick: function (sh) {
           if (!validate(f)) return;
-          const v = f.values().mileage, save = function () { c.mileage = v; c.mileageAt = AH.today(); AH.save(); sh.close(); AH.render(true); U.toast('Пробег обновлён'); };
+          const v = f.values().mileage, save = function () { c.mileage = v; c.mileageAt = AH.today(); AH.logMileage(c); AH.save(); sh.close(); AH.render(true); U.toast('Пробег обновлён'); };
           if (v < (c.mileage || 0)) U.confirm('Новое значение меньше текущего (' + km(c.mileage) + '). Сохранить?', 'Сохранить').then(function (ok) { if (ok) save(); });
           else save();
         }
@@ -177,6 +193,7 @@
     };
     const rows = [row('edit', 'Редактировать автомобиль', function () { carSheet(c); }), row('car', 'Обновить пробег', function () { mileageSheet(c); })];
     if (c.photoId) rows.push(row('car', c.usePhoto ? 'Показывать 3D-модель' : 'Показывать своё фото', function () { c.usePhoto = !c.usePhoto; AH.save(); AH.render(true); }));
+    rows.push(row('doc', 'Чертёж автомобиля с габаритами', function () { AH.blueprintSheet(c); }));
     rows.push(row('trash', 'Удалить автомобиль и все записи', function () {
       U.confirm('Будут удалены автомобиль «' + c.brand + ' ' + c.model + '» и все его записи: работы, расходы, документы. Это нельзя отменить.', 'Удалить', true).then(function (ok) {
         if (!ok) return;
@@ -198,15 +215,18 @@
     if (!c) return;
     preset = preset || {};
     const d = w || { date: AH.today(), mileage: c.mileage || '', type: preset.type || '', cat: preset.cat || 'service', title: preset.title || '', cost: '', place: '', parts: '', note: '', photos: [] };
-    placesList(c.id);
+    const past = AH.mine(AH.S.works, c.id), uniq = function (a) { return a.filter(function (x, i) { return x && a.indexOf(x) === i; }); };
+    const hints = {};
+    AH.MAINT.forEach(function (m) { hints[m.t] = 'из регламента'; });
+    const titleList = uniq(AH.MAINT.map(function (m) { return m.t; }).concat(past.map(function (w) { return w.title; })));
     const f = U.form([
-      { k: 'title', label: 'Что сделано', req: true, ph: 'Например, замена масла и фильтра' },
+      { k: 'title', label: 'Что сделано', req: true, ph: 'Например, замена масла и фильтра', ac: U.suggestFrom(titleList, hints), onPick: function (it) { const m = AH.MAINT.find(function (x) { return x.t === it.text; }); if (m) { f.refs.type.value = m.key; f.refs.cat.value = m.cat; autoTitle = m.t; } } },
       { k: 'type', label: 'Пункт регламента', type: 'select', opts: [{ v: '', n: '— не из регламента —' }].concat(AH.MAINT.map(function (m) { return { v: m.key, n: m.t }; })), hint: 'Нужен, чтобы приложение пересчитало срок следующего обслуживания.' },
       { k: 'cat', label: 'Категория', type: 'select', opts: CATOPTS() },
       { k: 'date', label: 'Дата', type: 'date', req: true, half: true },
       { k: 'mileage', label: 'Пробег, км', type: 'num', req: true, half: true },
       { k: 'cost', label: 'Стоимость', type: 'num', half: true, blank0: true, ph: '0' },
-      { k: 'place', label: 'Где делали', half: true, list: 'dl-places', ph: 'СТО или «сам»' },
+      { k: 'place', label: 'Где делали', half: true, ph: 'СТО или «сам»', ac: U.suggestFrom(uniq(past.map(function (w) { return w.place; }))) },
       { k: 'parts', label: 'Запчасти и материалы', type: 'textarea', rows: 2, ph: 'Артикулы, бренды, объём масла…' },
       { k: 'note', label: 'Заметка', type: 'textarea', rows: 2 },
       { k: 'photos', label: 'Фото (чеки, детали)', type: 'photos' }
@@ -348,7 +368,7 @@
       { k: 'price', label: 'Цена за литр', type: 'num', req: true, half: true },
       { k: 'total', label: 'Сумма', type: 'num', half: true, hint: 'Считается сама, можно поправить' },
       { k: 'full', label: 'Полный бак', type: 'select', half: true, opts: [{ v: '1', n: 'Да' }, { v: '0', n: 'Нет' }], def: d.full ? '1' : '0' },
-      { k: 'station', label: 'АЗС', ph: 'Необязательно' }
+      { k: 'station', label: 'АЗС', ph: 'Необязательно', ac: U.suggestFrom(AH.mine(AH.S.fuel, c.id).map(function (x) { return x.station; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; })) }
     ], d);
     let touched = !!x;
     const calc = function () {
@@ -385,7 +405,7 @@
     if (!c) return;
     const d = x || { date: AH.today(), category: 'Прочее', title: '', amount: '', note: '' };
     const f = U.form([
-      { k: 'title', label: 'На что', req: true, ph: 'Например, ОСАГО' },
+      { k: 'title', label: 'На что', req: true, ph: 'Например, ОСАГО', ac: U.suggestFrom(['ОСАГО', 'КАСКО', 'Транспортный налог', 'Автомойка', 'Парковка', 'Штраф', 'Платная дорога', 'Шиномонтаж', 'Диагностическая карта'].concat(AH.mine(AH.S.expenses, c.id).map(function (x) { return x.title; })).filter(function (x, i, a) { return x && a.indexOf(x) === i; })) },
       { k: 'category', label: 'Категория', type: 'select', opts: AH.EXP_CATS },
       { k: 'date', label: 'Дата', type: 'date', req: true, half: true },
       { k: 'amount', label: 'Сумма', type: 'num', req: true, half: true },
@@ -444,10 +464,18 @@
 
     const att = AH.attention(c), over = att.filter(function (a) { return a.state === 'over'; }).length, soon = att.length - over;
     const month = AH.spend(c.id, AH.today().slice(0, 8) + '01');
-    v.appendChild(h('div', { class: 'tiles' },
+    let hs = 0, hn = 0;
+    AH.items(c).forEach(function (m) { const st = AH.maintStatus(c, m); if (st.state === 'none') return; hn++; hs += st.state === 'ok' ? 1 : st.state === 'soon' ? 0.5 : 0; });
+    const health = hn ? hs / hn : null, rate = AH.kmPerDay(c);
+    v.appendChild(h('div', { class: 'dash' },
+      h('div', { class: 'gauge card' }, U.gauge(health, health == null ? '—' : Math.round(health * 100) + '%', health == null ? 'нет данных ТО' : 'регламент в порядке')),
       h('div', { class: 'tile' + (over ? ' over' : '') }, h('small', null, 'Просрочено'), h('b', null, over)),
-      h('div', { class: 'tile' + (soon ? ' soon' : '') }, h('small', null, 'Скоро срок'), h('b', null, soon)),
-      h('div', { class: 'tile or' }, h('small', null, 'За месяц'), h('b', null, money(month.total)))));
+      h('div', { class: 'tile' + (soon ? ' soon' : '') }, h('small', null, 'Скоро срок'), h('b', null, soon))));
+    v.appendChild(h('div', { class: 'tiles two' },
+      h('div', { class: 'tile or' }, h('small', null, 'За этот месяц'), h('b', null, money(month.total))),
+      h('div', { class: 'tile' }, h('small', null, 'Пробег в день'), h('b', null, rate ? '≈ ' + AH.f0(rate) + ' км' : '—'))));
+    const nudge = backupNudge();
+    if (nudge) v.appendChild(nudge);
 
     v.appendChild(h('div', { class: 'quick' },
       qbtn('works', 'Работа', function () { workSheet(); }), qbtn('fuel', 'Заправка', function () { fuelSheet(); }),
@@ -465,7 +493,7 @@
           h('span', { class: 'badge ' + a.state }, a.state === 'over' ? 'Срок' : 'Скоро'));
       })));
     } else {
-      const known = AH.MAINT.filter(function (m) { return AH.maintStatus(c, m).state !== 'none'; }).length;
+      const known = AH.items(c).filter(function (m) { return AH.maintStatus(c, m).state !== 'none'; }).length;
       v.appendChild(h('div', { class: 'card note' }, known ? 'Всё в порядке: просроченного нет.' : 'Добавьте выполненные работы (например, замену масла) — приложение само посчитает, когда нужно следующее обслуживание.'));
     }
 
@@ -475,27 +503,38 @@
 
     const recs = [];
     att.forEach(function (a) { if (a.kind === 'maint' && a.item.art && recs.indexOf(a.item.art) < 0) recs.push(a.item.art); });
+    if (!recs.length) AH.relevantArticles(c).slice(0, 3).forEach(function (a) { recs.push(a.id); });
     if (recs.length) {
-      v.appendChild(h('h2', { class: 'sec' }, 'Почитать по теме'));
+      v.appendChild(h('h2', { class: 'sec' }, 'Для вашего ' + c.brand));
       v.appendChild(h('div', { class: 'list' }, recs.slice(0, 2).map(function (id) {
         const a = AH.articleById(id);
         return a ? h('button', { class: 'row', type: 'button', onclick: function () { AH.openArticle(id); } }, h('div', { class: 'ic' }, h('span', { html: U.ICON.kb })), h('div', { class: 'mid' }, h('div', { class: 't' }, a.t), h('div', { class: 's' }, AH.catName(a.cat) + ' · ' + a.time))) : null;
       })));
     }
   };
+  function backupNudge() {
+    const S = AH.S, st = S.settings;
+    if (S.works.length + S.fuel.length + S.expenses.length < 5) return null;
+    if (st.lastBackup && AH.daysBetween(st.lastBackup, AH.today()) < 30) return null;
+    if (st.nudgeUntil && st.nudgeUntil > AH.today()) return null;
+    return h('div', { class: 'nudge' },
+      h('div', null, h('b', null, 'Сделайте резервную копию'), h('span', null, 'Данные хранятся только на этом телефоне. Копия спасёт их при потере или переустановке.')),
+      h('div', { class: 'nudge-btns' },
+        h('button', { class: 'btn primary small', type: 'button', onclick: function () { AH.goMore('data'); } }, 'Сохранить'),
+        h('button', { class: 'btn ghost small', type: 'button', onclick: function () { st.nudgeUntil = AH.addDays(AH.today(), 14); AH.save(); AH.render(true); } }, 'Позже')));
+  }
   function qbtn(icon, label, fn) { return h('button', { type: 'button', onclick: fn }, h('span', { html: U.ICON[icon] }), label); }
 
   function welcome(v) {
     const canvas = h('canvas');
-    v.appendChild(h('div', { class: 'welcome' }, canvas,
-      h('h1', null, 'AUTO ', h('em', null, 'HUB')),
+    v.appendChild(h('div', { class: 'welcome' }, h('img', { class: 'brand-logo', src: 'img/logo.webp', alt: 'AUTO HUB' }), canvas,
       h('p', null, 'Журнал обслуживания, расходы и база знаний по ремонту — для вашего автомобиля.'),
       h('button', { class: 'btn primary', type: 'button', onclick: function () { carSheet(); } }, 'Добавить автомобиль'),
       h('button', { class: 'btn ghost', type: 'button', onclick: function () { AH.goMore('data'); } }, 'Восстановить из копии'),
       h('div', { class: 'feat' },
         h('div', null, h('span', { html: U.ICON.car }), 'После добавления машины появится её 3D-модель в вашем цвете.'),
         h('div', null, h('span', { html: U.ICON.cal }), 'Регламент ТО: приложение напомнит, когда пора менять масло, фильтры, колодки.'),
-        h('div', null, h('span', { html: U.ICON.kb }), 'Статьи, расшифровка лампочек и кодов ошибок OBD-II — без интернета.'))));
+        h('div', null, h('span', { html: U.ICON.kb }), 'Статьи, схемы, лампочки с картинками и коды ошибок OBD-II работают без интернета.'))));
     AH.viewer = AH.Car3D.mount(canvas, { body: 'sedan', color: '#ff6a00', style: AH.brandStyle('BMW') });
   }
 
@@ -566,8 +605,9 @@
   }
   function schedule(v, c) {
     v.appendChild(h('p', { class: 'note', style: { marginTop: '0' } }, 'Отмечайте выполненные работы в журнале с пунктом регламента — и срок следующего обслуживания посчитается сам.'));
+    v.appendChild(h('button', { class: 'btn primary', type: 'button', style: { width: '100%', marginBottom: '12px' }, onclick: function () { AH.servicePlanSheet(c); } }, 'План ТО на ближайшие 30 000 км'));
     const order = { over: 0, soon: 1, ok: 2, none: 3 };
-    const rows = AH.MAINT.map(function (m) { return { m: m, st: AH.maintStatus(c, m) }; }).sort(function (a, b) { return order[a.st.state] - order[b.st.state]; });
+    const rows = AH.items(c).map(function (m) { return { m: m, st: AH.maintStatus(c, m) }; }).sort(function (a, b) { return order[a.st.state] - order[b.st.state]; });
     v.appendChild(h('div', { class: 'list' }, rows.map(function (x) {
       const st = x.st;
       const sub = st.state === 'none' ? 'Нет записей — отметьте последнее выполнение' : AH.remText(st);

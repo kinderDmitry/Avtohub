@@ -157,13 +157,52 @@
     };
   }
 
+  /* ---------- Подсказки при вводе (datalist в Android WebView не работает, поэтому свой список) ---------- */
+  function autocomplete(input, getItems, onPick) {
+    const box = h('div', { class: 'ac' }), list = h('div', { class: 'ac-list' });
+    let picking = false;
+    const hide = function () { list.classList.remove('on'); };
+    const show = function () {
+      const items = getItems(input.value) || [];
+      list.innerHTML = '';
+      const exact = items.length === 1 && items[0].text.toLowerCase() === input.value.trim().toLowerCase();
+      if (!items.length || exact) { hide(); return; }
+      items.forEach(function (it) {
+        list.appendChild(h('button', {
+          type: 'button', class: 'ac-it',
+          onmousedown: function (e) { e.preventDefault(); },
+          onclick: function () {
+            picking = true; input.value = it.text;
+            input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+            picking = false; hide();
+            if (onPick) onPick(it, input);
+          }
+        }, h('span', null, it.text), it.hint ? h('small', null, it.hint) : null));
+      });
+      list.classList.add('on');
+      if (list.scrollIntoView) list.scrollIntoView({ block: 'nearest' });
+    };
+    input.addEventListener('input', function () { if (!picking) show(); });
+    input.addEventListener('focus', show);
+    input.addEventListener('blur', function () { setTimeout(hide, 250); });
+    box.appendChild(input); box.appendChild(list);
+    return box;
+  }
+  /** Готовый источник подсказок из списка строк. */
+  function suggestFrom(arr, hints) {
+    return function (q) {
+      q = String(q || '').trim().toLowerCase();
+      return arr.filter(function (t) { return t && (!q || t.toLowerCase().indexOf(q) >= 0); }).slice(0, 6).map(function (t) { return { text: t, hint: hints && hints[t] || '' }; });
+    };
+  }
+
   /* ---------- Форма по описанию полей ---------- */
   function form(fields, init) {
     init = init || {};
     const el = h('div', { class: 'form' }), refs = {}, getters = {}, photoFields = [];
     fields.forEach(function (f) {
       const v = init[f.k] != null ? init[f.k] : f.def != null ? f.def : '';
-      let ctrl;
+      let ctrl, box = null;
       if (f.type === 'select') {
         ctrl = h('select', null, f.opts.map(function (o) {
           const val = o.v !== undefined ? o.v : o, nm = o.n !== undefined ? o.n : o;
@@ -180,10 +219,10 @@
         ctrl = pf.el;
         getters[f.k] = function () { return f.max === 1 ? (pf.ids()[0] || '') : pf.ids(); };
       } else {
-        ctrl = h('input', { type: f.type === 'date' ? 'date' : 'text', placeholder: f.ph || '', autocomplete: 'off' });
+        ctrl = h('input', { type: f.type === 'date' ? 'date' : 'text', placeholder: f.ph || '', autocomplete: 'off', autocapitalize: f.cap || 'sentences' });
         if (f.type === 'num' || f.type === 'int') ctrl.setAttribute('inputmode', f.type === 'int' ? 'numeric' : 'decimal');
-        if (f.list) ctrl.setAttribute('list', f.list);
         ctrl.value = v === 0 && f.blank0 ? '' : v;
+        if (f.ac) { box = autocomplete(ctrl, f.ac, f.onPick); }
         getters[f.k] = function () {
           const s = ctrl.value.trim();
           return f.type === 'num' || f.type === 'int' ? (s === '' ? '' : AH.num(s)) : s;
@@ -191,7 +230,7 @@
       }
       refs[f.k] = ctrl;
       el.appendChild(h('label', { class: 'fld' + (f.half ? ' half' : ''), 'data-k': f.k },
-        h('span', { class: 'lbl' }, f.label + (f.req ? ' *' : '')), ctrl, f.hint ? h('span', { class: 'hint' }, f.hint) : null));
+        h('span', { class: 'lbl' }, f.label + (f.req ? ' *' : '')), box || ctrl, f.hint ? h('span', { class: 'hint' }, f.hint) : null));
     });
     return {
       el: el, refs: refs,
@@ -244,5 +283,42 @@
     }));
   }
 
-  AH.UI = { hasSheet: function () { return stack.length > 0; }, h: h, ICON: ICON, toast: toast, sheet: sheet, closeTop: closeTop, confirm: confirmBox, form: form, photoField: photoField, seg: seg, chips: chips, barChart: barChart, hbars: hbars };
+  /** Линейный график значений [{label, v}] с пунктиром среднего. */
+  function lineChart(pts, fmt) {
+    const w = 320, hh = 130, pad = 22;
+    const vals = pts.map(function (p) { return p.v; });
+    const mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals), span = Math.max(mx - mn, 0.5);
+    const lo = mn - span * 0.25, hi = mx + span * 0.25;
+    const X = function (i) { return pad + i * (w - pad * 2) / Math.max(1, pts.length - 1); };
+    const Y = function (v) { return hh - 16 - (v - lo) / (hi - lo) * (hh - 36); };
+    const avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+    let d = '', area = '';
+    pts.forEach(function (p, i) { d += (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(p.v).toFixed(1); });
+    area = d + 'L' + X(pts.length - 1).toFixed(1) + ' ' + (hh - 16) + 'L' + X(0).toFixed(1) + ' ' + (hh - 16) + 'Z';
+    let s = '<svg viewBox="0 0 ' + w + ' ' + (hh + 6) + '" class="chart"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a00" stop-opacity=".35"/><stop offset="1" stop-color="#ff7a00" stop-opacity="0"/></linearGradient></defs>';
+    s += '<path d="' + area + '" fill="url(#lg)"/><line x1="' + pad + '" x2="' + (w - pad) + '" y1="' + Y(avg).toFixed(1) + '" y2="' + Y(avg).toFixed(1) + '" stroke="#555" stroke-dasharray="4 4"/>';
+    s += '<path d="' + d + '" fill="none" stroke="#ff7a00" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>';
+    pts.forEach(function (p, i) {
+      s += '<circle cx="' + X(i).toFixed(1) + '" cy="' + Y(p.v).toFixed(1) + '" r="3.4" fill="#000" stroke="#ff9a3d" stroke-width="2"/>';
+      if (pts.length <= 8 || i === pts.length - 1 || i === 0) s += '<text x="' + X(i).toFixed(1) + '" y="' + (Y(p.v) - 8).toFixed(1) + '" text-anchor="middle" fill="#cfcfcf" font-size="10">' + fmt(p.v) + '</text>';
+    });
+    s += '<text x="' + pad + '" y="' + (hh + 4) + '" fill="#8d8d8d" font-size="10">' + pts[0].label + '</text><text x="' + (w - pad) + '" y="' + (hh + 4) + '" text-anchor="end" fill="#8d8d8d" font-size="10">' + pts[pts.length - 1].label + '</text></svg>';
+    return h('div', { html: s });
+  }
+  /** Круговая шкала (270°): value 0..1. */
+  function gauge(value, centerText, caption) {
+    const R = 46, C = 60, a0 = 135, a1 = 405;
+    const pt = function (deg) { const r = deg * Math.PI / 180; return [C + R * Math.cos(r), C + R * Math.sin(r)]; };
+    const arc = function (from, to) {
+      const p = pt(from), q = pt(to);
+      return 'M' + p[0].toFixed(1) + ' ' + p[1].toFixed(1) + 'A' + R + ' ' + R + ' 0 ' + (to - from > 180 ? 1 : 0) + ' 1 ' + q[0].toFixed(1) + ' ' + q[1].toFixed(1);
+    };
+    const end = a0 + (a1 - a0) * Math.max(0.001, Math.min(1, value || 0));
+    let s = '<svg viewBox="0 0 120 120" class="gauge-svg"><path d="' + arc(a0, a1) + '" fill="none" stroke="#262626" stroke-width="9" stroke-linecap="round"/>';
+    if (value != null) s += '<path d="' + arc(a0, end) + '" fill="none" stroke="#ff7a00" stroke-width="9" stroke-linecap="round" style="filter:drop-shadow(0 0 5px rgba(255,122,0,.6))"/>';
+    s += '<text x="60" y="64" text-anchor="middle" fill="#fff" font-size="24" font-weight="800">' + centerText + '</text><text x="60" y="80" text-anchor="middle" fill="#8d8d8d" font-size="8.5">' + caption + '</text></svg>';
+    return h('div', { html: s });
+  }
+
+  AH.UI = { autocomplete: autocomplete, suggestFrom: suggestFrom, lineChart: lineChart, gauge: gauge, hasSheet: function () { return stack.length > 0; }, h: h, ICON: ICON, toast: toast, sheet: sheet, closeTop: closeTop, confirm: confirmBox, form: form, photoField: photoField, seg: seg, chips: chips, barChart: barChart, hbars: hbars };
 })(window);

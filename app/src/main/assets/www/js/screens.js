@@ -19,10 +19,10 @@
     v.appendChild(AH.head('База знаний'));
     const inp = h('input', { type: 'search', placeholder: V.kb === 'codes' ? 'Код ошибки, например P0420' : 'Поиск: масло, стук, тормоза…', value: V.kbQ });
     v.appendChild(h('div', { class: 'search' }, h('span', { html: U.ICON.search }), inp));
-    v.appendChild(U.seg([{ v: 'articles', n: 'Статьи' }, { v: 'lights', n: 'Лампочки' }, { v: 'codes', n: 'Коды OBD' }], V.kb, function (x) { V.kb = x; AH.render(); }));
+    v.appendChild(U.chips([{ v: 'articles', n: 'Статьи' }, { v: 'schemes', n: 'Схемы' }, { v: 'lights', n: 'Лампочки' }, { v: 'codes', n: 'Коды OBD' }, { v: 'ref', n: 'Справочник' }], V.kb, function (x) { V.kb = x; V.kbQ = ''; AH.render(); }));
     const extra = h('div'), box = h('div');
     v.appendChild(extra); v.appendChild(box);
-    const draw = { articles: articles, lights: lights, codes: codes }[V.kb];
+    const draw = { articles: articles, lights: AH.kbLights, codes: AH.kbCodes, schemes: AH.kbSchemes, ref: AH.kbRef }[V.kb] || articles;
     draw(extra, box);
     inp.addEventListener('input', function () {
       V.kbQ = inp.value;
@@ -34,12 +34,13 @@
   function articles(extra, box, onlyList) {
     const favs = AH.S.favs, used = {};
     AH.ARTICLES.forEach(function (a) { used[a.cat] = 1; });
-    const opts = [{ v: 'all', n: 'Все' }, { v: 'fav', n: '★ Избранное' }].concat(AH.CATS.filter(function (c) { return used[c.k]; }).map(function (c) { return { v: c.k, n: c.n }; }));
+    const opts = [{ v: 'all', n: 'Все' }].concat(AH.car() ? [{ v: 'mine', n: 'Для моего авто' }] : []).concat([{ v: 'fav', n: '★ Избранное' }]).concat(AH.CATS.filter(function (c) { return used[c.k]; }).map(function (c) { return { v: c.k, n: c.n }; }));
     if (!onlyList) { extra.innerHTML = ''; extra.appendChild(U.chips(opts, V.kbCat, function (x) { V.kbCat = x; AH.render(true); })); }
     const words = V.kbQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const rows = AH.ARTICLES.filter(function (a) {
       if (V.kbCat === 'fav' && favs.indexOf(a.id) < 0) return false;
-      if (V.kbCat !== 'all' && V.kbCat !== 'fav' && a.cat !== V.kbCat) return false;
+      if (V.kbCat === 'mine') { const c0 = AH.car(); if (c0 && !AH.isRelevant(c0, a)) return false; }
+      else if (V.kbCat !== 'all' && V.kbCat !== 'fav' && a.cat !== V.kbCat) return false;
       const t = artText(a);
       return words.every(function (w) { return t.indexOf(w) >= 0; });
     });
@@ -59,9 +60,9 @@
     const c = AH.car(), favs = AH.S.favs;
     const body = h('div', null,
       h('div', { class: 'meta' }, h('span', { class: 'badge ' + LVLCLS[a.lvl] }, LVL[a.lvl]), h('span', { class: 'badge' }, a.time), h('span', { class: 'badge or' }, AH.catName(a.cat))),
-      h('p', { class: 'intro' }, a.intro),
+      h('p', { class: 'intro' }, a.intro), AH.diagramsView(a), AH.passportBox(a),
       a.tools ? h('div', { class: 'box' }, h('b', null, 'Понадобится'), a.tools) : null,
-      h('ol', { class: 'steps' }, a.steps.map(function (s) { return h('li', null, s); })),
+      AH.stepsView(a),
       a.warn ? h('div', { class: 'box warn' }, h('b', null, 'Важно'), a.warn) : null,
       a.svc ? h('div', { class: 'box svc' }, h('b', null, 'Когда в сервис'), a.svc) : null,
       h('p', { class: 'note' }, 'Это общие рекомендации. Моменты затяжки, допуски масел и интервалы уточняйте в руководстве по эксплуатации вашего автомобиля.'));
@@ -81,40 +82,6 @@
     }
     const sh = U.sheet({ title: a.t, full: true, body: body, actions: actions });
   };
-
-  function lights(extra, box, onlyList) {
-    const opts = [{ v: 'all', n: 'Все' }, { v: 'stop', n: 'Красные: стоп' }, { v: 'warn', n: 'Жёлтые: проверить' }, { v: 'info', n: 'Информация' }];
-    if (!AH._lampf) AH._lampf = 'all';
-    if (!onlyList) { extra.innerHTML = ''; extra.appendChild(U.chips(opts, AH._lampf, function (x) { AH._lampf = x; AH.render(true); })); }
-    const q = V.kbQ.trim().toLowerCase();
-    const rows = AH.LIGHTS.filter(function (l) { return (AH._lampf === 'all' || l.lv === AH._lampf) && (!q || (l.n + ' ' + l.d + ' ' + l.sym).toLowerCase().indexOf(q) >= 0); });
-    box.innerHTML = '';
-    if (!rows.length) { box.appendChild(h('div', { class: 'empty' }, 'Ничего не найдено')); return; }
-    box.appendChild(h('div', { class: 'list' }, rows.map(function (l) {
-      const row = h('button', { class: 'row', type: 'button', style: { alignItems: 'flex-start' }, onclick: function () { row.classList.toggle('open'); } },
-        h('div', { class: 'lamp' }, h('div', { class: 'sym ' + l.lv }, l.sym),
-          h('div', { class: 'mid' }, h('div', { class: 't' }, l.n), h('div', { class: 's' }, 'Цвет: ' + l.col),
-            h('div', { class: 'more' }, h('p', null, h('b', null, 'Что значит: '), l.d), h('p', null, h('b', null, 'Что делать: '), l.a)))));
-      return row;
-    })));
-  }
-
-  function codes(extra, box) {
-    extra.innerHTML = '';
-    const q = V.kbQ.trim().toLowerCase();
-    const rows = AH.OBD.filter(function (r) { return !q || (r[0] + ' ' + r[1] + ' ' + r[2]).toLowerCase().indexOf(q) >= 0; });
-    extra.appendChild(h('p', { class: 'note', style: { marginTop: '0' } }, 'Подключите OBD-II сканер, считайте код и найдите его здесь. Описания общие: у разных марок возможны отличия.'));
-    box.innerHTML = '';
-    if (!rows.length) { box.appendChild(h('div', { class: 'empty' }, h('b', null, 'Код не найден'), 'В списке частые коды. Ищите точное описание для вашей марки в интернете или сервисе.')); return; }
-    const SEV = { 1: 'Низкая', 2: 'Средняя', 3: 'Высокая' };
-    box.appendChild(h('div', { class: 'list' }, rows.map(function (r) {
-      const row = h('button', { class: 'row', type: 'button', style: { alignItems: 'flex-start' }, onclick: function () { row.classList.toggle('open'); } },
-        h('div', { class: 'code' }, r[0]),
-        h('div', { class: 'mid' }, h('div', { class: 't' }, r[1]),
-          h('div', { class: 'more' }, h('p', null, h('b', null, 'Частые причины: '), r[2]), h('p', null, h('span', { class: 'dot s' + r[3] }), h('b', null, 'Срочность: '), SEV[r[3]]))));
-      return row;
-    })));
-  }
 
   /* ========== Расходы ========== */
   AH.screens.money = function (v) {
@@ -169,6 +136,9 @@
     v.appendChild(h('div', { class: 'tiles', style: { gridTemplateColumns: '1fr 1fr', marginTop: '0', marginBottom: '14px' } },
       h('div', { class: 'tile or' }, h('small', null, 'Средний расход'), h('b', null, cons.avg != null ? AH.fc(cons.avg) + ' л' : '—')),
       h('div', { class: 'tile' }, h('small', null, 'Последний'), h('b', null, cons.last != null ? AH.fc(cons.last) + ' л' : '—'))));
+    if (cons.series.length >= 2) {
+      v.appendChild(h('div', { class: 'card', style: { marginBottom: '12px' } }, h('div', { class: 'dg-t' }, 'Расход л/100 км по заправкам'), U.lineChart(cons.series.slice(-12).map(function (p) { return { label: AH.fmtDate(p.date).slice(0, 5), v: p.v }; }), function (n) { return AH.fc(n); })));
+    }
     v.appendChild(h('div', { class: 'list' }, rows.map(function (f) {
       return h('button', { class: 'row', type: 'button', onclick: function () { AH.fuelSheet(f); } }, h('div', { class: 'ic' }, h('span', { html: U.ICON.fuel })),
         h('div', { class: 'mid' }, h('div', { class: 't' }, AH.f1(f.liters) + ' л · ' + AH.f2(f.price) + ' ' + cur() + '/л'), h('div', { class: 's' }, [AH.fmtDate(f.date), f.mileage ? km(f.mileage) : '', f.full ? 'полный бак' : '', f.station].filter(Boolean).join(' · '))),
@@ -190,10 +160,10 @@
   /* ========== Ещё ========== */
   AH.screens.more = function (v) {
     const S = AH.S, c = AH.car();
-    const sub = { menu: menu, docs: docs, issues: issues, data: data, settings: settings, about: about }[V.more] || menu;
+    const sub = Object.assign({ menu: menu, docs: docs, issues: issues, data: data, settings: settings, about: about }, AH.moreScreens || {})[V.more] || menu;
     if (V.more !== 'menu') {
       v.appendChild(h('div', { class: 'head' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Назад', html: U.ICON.back, onclick: function () { V.more = 'menu'; AH.render(); } }),
-        h('h1', null, { docs: 'Документы', issues: 'Проблемы', data: 'Данные и копии', settings: 'Настройки', about: 'О приложении' }[V.more])));
+        h('h1', null, Object.assign({ docs: 'Документы', issues: 'Проблемы', data: 'Данные и копии', settings: 'Настройки', about: 'О приложении' }, AH.moreTitles || {})[V.more])));
     } else v.appendChild(AH.head('Ещё'));
     sub(v, c, S);
   };
@@ -206,10 +176,11 @@
     v.appendChild(h('div', { class: 'list' },
       item('doc', 'Документы', c ? (nd ? nd + ' шт. · сроки действия' : 'Страховка, диагностическая карта, права') : 'Сначала добавьте авто', function () { if (c) { V.more = 'docs'; AH.render(); } else AH.carSheet(); }),
       item('warn', 'Проблемы и неисправности', c ? (ni ? 'Открыто: ' + ni : 'Фиксируйте симптомы и решения') : 'Сначала добавьте авто', function () { if (c) { V.more = 'issues'; AH.render(); } else AH.carSheet(); }),
+      AH.extraMenu ? AH.extraMenu(item, c, S) : [],
       item('car', 'Мои автомобили', S.cars.length ? S.cars.length + ' в гараже' : 'Добавить автомобиль', function () { if (S.cars.length) { AH.go('home'); } else AH.carSheet(); }),
       item('list', 'Данные и резервные копии', 'Экспорт, импорт, перенос из старой версии', function () { V.more = 'data'; AH.render(); }),
       item('gear', 'Настройки', 'Валюта, напоминания', function () { V.more = 'settings'; AH.render(); }),
-      item('star', 'О приложении', 'AUTO HUB 5.0', function () { V.more = 'about'; AH.render(); })));
+      item('star', 'О приложении', 'AUTO HUB 5.1', function () { V.more = 'about'; AH.render(); })));
   }
 
   const DOC_KINDS = ['ОСАГО', 'КАСКО', 'СТС', 'ПТС', 'Водительское удостоверение', 'Диагностическая карта', 'Гарантия', 'Другое'];
@@ -336,10 +307,13 @@
           AH.exportAll().then(function (o) {
             const name = 'autohub-copy-' + AH.today() + '.json';
             const ok = AH.saveFile(name, 'application/json', JSON.stringify(o));
+            if (ok) { AH.S.settings.lastBackup = AH.today(); AH.save(); }
             U.toast(ok ? 'Копия сохранена' + (typeof ok === 'string' ? ': ' + ok : '') : 'Не удалось сохранить копию');
           });
         }),
         btn('Восстановить из копии', '', importFlow),
+        btn('Экспорт журнала в CSV (Excel)', '', function () { AH.exportCsv(); }),
+        btn('Сервисная история для продажи (HTML)', '', function () { AH.exportReport(); }),
         btn('Перенести из старой версии AUTO HUB', '', function () {
           U.sheet({ title: 'Перенос из старой версии', body: h('div', null, h('p', { class: 'confirm-text' }, 'В старом приложении откройте «Ещё → Данные» и сохраните JSON-копию (не ZIP). Затем выберите этот файл — автомобили, работы, заправки, траты, документы и напоминания будут перенесены. Фото из старых записей не переносятся.')), actions: [{ label: 'Выбрать файл', onClick: function (s) { s.close(); importFlow(); } }] });
         }))));
@@ -366,8 +340,9 @@
   }
 
   function about(v) {
+    v.appendChild(h('img', { class: 'brand-logo small', src: 'img/logo.webp', alt: 'AUTO HUB' }));
     const kv = function (a, b) { return h('div', { class: 'kv' }, h('span', null, a), h('b', null, b)); };
-    v.appendChild(h('div', { class: 'card' }, kv('Версия', '5.0.0'), kv('Хранение данных', 'только на устройстве'), kv('Статей в базе знаний', String(AH.ARTICLES.length)), kv('Индикаторов на панели', String(AH.LIGHTS.length)), kv('Кодов OBD-II', String(AH.OBD.length))));
+    v.appendChild(h('div', { class: 'card' }, kv('Версия', '5.1.0'), kv('Хранение данных', 'только на устройстве'), kv('Статей в базе знаний', String(AH.ARTICLES.length)), kv('Схем и чертежей', String(AH.DIAGRAMS.length)), kv('Индикаторов на панели', String(AH.LIGHTS.length)), kv('Кодов OBD-II', String(AH.OBD.length))));
     v.appendChild(h('p', { class: 'note' }, 'AUTO HUB не имитирует диагностику, цены и рейтинги: статистика строится только по данным, которые вы вводите. 3D-модель — стилизованная: тип кузова подбирается по модели, цвет — ваш.'));
   }
 
@@ -380,6 +355,4 @@
     return false;
   };
   document.addEventListener('visibilitychange', function () { if (!document.hidden && !U.hasSheet()) AH.render(true); });
-  AH.render();
-  AH.syncNative();
 })(window);

@@ -60,7 +60,7 @@
 
   /* ---------- Состояние ---------- */
   function fresh() {
-    return { v: 1, active: null, cars: [], works: [], plans: [], fuel: [], expenses: [], docs: [], issues: [], favs: [], settings: { cur: '₽', lead: 7 } };
+    return { v: 1, active: null, cars: [], works: [], plans: [], fuel: [], expenses: [], docs: [], issues: [], fines: [], profile: {}, favs: [], checks: {}, settings: { cur: '₽', lead: 7 } };
   }
   function load() {
     const base = fresh();
@@ -93,8 +93,10 @@
     const S = AH.S;
     return S.cars.find(function (c) { return c.id === S.active; }) || null;
   };
+  /** Параметры 3D-модели по автомобилю: тип кузова, цвет, стиль марки и реальные габариты модели. */
   AH.carStyleOpts = function (c) {
-    return { body: c.body || 'sedan', color: c.colorHex || '#b9bdc3', style: AH.brandStyle(c.brand) };
+    const dm = AH.dimsFor(c.brand, c.model), use = dm && AH.bodyFor(c.brand, c.model) === c.body;
+    return { body: c.body || 'sedan', color: c.colorHex || '#b9bdc3', style: AH.styleFor(c.brand, c.model), dims: use ? dm : null, flags: use ? dm.flags : null };
   };
   AH.mine = function (list, carId) { return list.filter(function (x) { return x.carId === carId; }); };
 
@@ -177,7 +179,7 @@
   AH.photoIds = function () {
     const S = AH.S, ids = [];
     S.works.forEach(function (w) { (w.photos || []).forEach(function (i) { ids.push(i); }); });
-    S.cars.forEach(function (c) { if (c.photoId) ids.push(c.photoId); });
+    S.cars.forEach(function (c) { if (c.photoId) ids.push(c.photoId); (c.passport || []).forEach(function (p) { (p.photos || []).forEach(function (i) { ids.push(i); }); }); });
     return ids;
   };
 
@@ -194,6 +196,24 @@
     });
     return best;
   };
+  /** Средний пробег в сутки по датам пробегов в журнале, заправках и обновлениях одометра; null, если данных мало. */
+  AH.kmPerDay = function (car) {
+    const pts = [], S = AH.S, since = AH.addDays(AH.today(), -365);
+    const add = function (d, k) { if (d && k > 0 && d >= since) pts.push([d, k]); };
+    (car.mlog || []).forEach(function (m) { add(m.d, m.km); });
+    AH.mine(S.works, car.id).forEach(function (w) { add(w.date, w.mileage); });
+    AH.mine(S.fuel, car.id).forEach(function (f) { add(f.date, f.mileage); });
+    if (pts.length < 2) return null;
+    pts.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]; });
+    const a = pts[0], b = pts[pts.length - 1], days = AH.daysBetween(a[0], b[0]), dk = b[1] - a[1];
+    return days >= 21 && dk > 0 ? dk / days : null;
+  };
+  AH.logMileage = function (car) {
+    car.mlog = car.mlog || [];
+    const t = AH.today(), last = car.mlog[car.mlog.length - 1];
+    if (last && last.d === t) last.km = car.mileage; else car.mlog.push({ d: t, km: car.mileage });
+    if (car.mlog.length > 400) car.mlog.splice(0, car.mlog.length - 400);
+  };
   AH.maintStatus = function (car, item) {
     const iv = AH.intervalFor(car, item), last = AH.lastWork(car.id, item.key);
     if (!last) return { state: 'none', iv: iv };
@@ -205,7 +225,9 @@
     const over = (remKm != null && remKm <= 0) || (remDays != null && remDays <= 0);
     const soonKm = iv.km > 0 ? Math.max(500, Math.min(1500, iv.km * 0.1)) : 0;
     const soon = !over && ((remKm != null && remKm <= soonKm) || (remDays != null && remDays <= 30));
-    return { state: over ? 'over' : soon ? 'soon' : 'ok', iv: iv, last: last, nextKm: nextKm, nextDate: nextDate, remKm: remKm, remDays: remDays };
+    const rate = remKm != null && remKm > 0 ? AH.kmPerDay(car) : null;
+    const eta = rate ? AH.addDays(today, Math.round(remKm / rate)) : null;
+    return { state: over ? 'over' : soon ? 'soon' : 'ok', iv: iv, last: last, nextKm: nextKm, nextDate: nextDate, remKm: remKm, remDays: remDays, eta: eta };
   };
   AH.planStatus = function (car, p) {
     const today = AH.today();
@@ -222,7 +244,7 @@
   };
   AH.remText = function (st) {
     const parts = [];
-    if (st.remKm != null) parts.push(st.remKm <= 0 ? 'просрочено на ' + AH.f0(-st.remKm) + ' км' : 'через ' + AH.f0(st.remKm) + ' км');
+    if (st.remKm != null) parts.push(st.remKm <= 0 ? 'просрочено на ' + AH.f0(-st.remKm) + ' км' : 'через ' + AH.f0(st.remKm) + ' км' + (st.eta ? ' (≈ ' + AH.fmtDate(st.eta) + ')' : ''));
     if (st.remDays != null) {
       const d = st.remDays;
       parts.push(d < 0 ? 'просрочено на ' + (-d) + ' дн.' : d === 0 ? 'сегодня' : d <= 60 ? 'через ' + d + ' дн.' : 'через ' + Math.round(d / 30) + ' мес.');
@@ -230,9 +252,10 @@
     return parts.join(' / ');
   };
   /** Всё, что требует внимания по автомобилю: просроченное и ближайшее. */
+  AH.items = function (c) { return AH.maintFor ? AH.maintFor(c) : AH.MAINT; };
   AH.attention = function (car) {
     const out = [];
-    AH.MAINT.forEach(function (m) {
+    AH.items(car).forEach(function (m) {
       const st = AH.maintStatus(car, m);
       if (st.state === 'over' || st.state === 'soon') out.push({ kind: 'maint', state: st.state, title: m.t, sub: AH.remText(st), item: m, rank: st.state === 'over' ? 0 : 1 });
     });
@@ -286,6 +309,12 @@
       const c = e.amount || 0; r.other += c; addM(e.date, c);
       r.byCat['e:' + (e.category || 'Прочее')] = (r.byCat['e:' + (e.category || 'Прочее')] || 0) + c;
     });
+    (S.fines || []).forEach(function (f) {
+      if (f.carId !== carId || f.status !== 'paid') return;
+      const d = f.paidAt || f.date;
+      if (!inRange(d)) return;
+      const c = f.amount || 0; r.other += c; addM(d, c); r.byCat['e:Штрафы'] = (r.byCat['e:Штрафы'] || 0) + c;
+    });
     r.total = r.works + r.fuel + r.other;
     r.dist = r.maxKm != null && r.minKm != null ? r.maxKm - r.minKm : 0;
     r.perKm = r.dist > 0 ? r.total / r.dist : null;
@@ -303,10 +332,25 @@
     };
     S.cars.forEach(function (c) {
       const name = c.brand + ' ' + c.model;
-      AH.MAINT.forEach(function (m) { const st = AH.maintStatus(c, m); if (st.nextDate) add(c.id + ':m:' + m.key + ':' + (st.last ? st.last.date : ''), name, m.t, st.nextDate); });
+      AH.items(c).forEach(function (m) { const st = AH.maintStatus(c, m); if (st.nextDate) add(c.id + ':m:' + m.key + ':' + (st.last ? st.last.date : ''), name, m.t, st.nextDate); });
       AH.mine(S.plans, c.id).forEach(function (p) { if (!p.done) add(p.id, name, p.title, p.dueDate); });
       AH.mine(S.docs, c.id).forEach(function (d) { add(d.id, name, d.title, d.expires); });
     });
+    (S.fines || []).forEach(function (f) {
+      if (f.status !== 'unpaid') return;
+      const due = AH.fineDiscountDue ? AH.fineDiscountDue(f) : null, car = S.cars.filter(function (c) { return c.id === f.carId; })[0];
+      if (due) add('fine:' + f.id, car ? car.brand + ' ' + car.model : 'Штраф', 'скидка на штраф «' + f.title + '» заканчивается', due);
+    });
+    const fr = S.settings.finesRemind || 'weekly';
+    if (fr !== 'off' && S.cars.length) {
+      const step = fr === 'daily' ? 1 : fr === '3days' ? 3 : 7;
+      let d = AH.addDays(AH.today(), 1), n = 0, guard = 0;
+      while (n < 8 && guard++ < 120) {
+        const dn = Math.round(AH.parseISO(d).getTime() / 86400000);
+        if (dn % step === 0) { list.push({ k: 'fines-check:' + d, at: d, title: 'Штрафы', text: 'Проверьте штрафы на сайте ГИБДД: номера можно скопировать в приложении.' }); n++; }
+        d = AH.addDays(d, 1);
+      }
+    }
     return list.slice(0, 300);
   };
 
@@ -324,7 +368,7 @@
     return Promise.all(jobs).then(function () {
       if (replace) { AH.replaceState(st); return; }
       const S = AH.S;
-      ['cars', 'works', 'plans', 'fuel', 'expenses', 'docs', 'issues'].forEach(function (k) {
+      ['cars', 'works', 'plans', 'fuel', 'expenses', 'docs', 'issues', 'fines'].forEach(function (k) {
         const have = {};
         S[k].forEach(function (x) { have[x.id] = 1; });
         (st[k] || []).forEach(function (x) { if (!have[x.id]) S[k].push(x); });
