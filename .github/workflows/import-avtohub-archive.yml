@@ -212,3 +212,16 @@ jobs:
           path: release/*
           if-no-files-found: error
           retention-days: 90
+
+      - name: Publish APK as GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION_NAME}-import${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" release/*.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "AUTO HUB ${VERSION_NAME} (archive import ${GITHUB_RUN_NUMBER})" \
+            --notes "Built after importing incoming/Avtohub-5.1.zip. Commit: ${GITHUB_SHA}" \
+            --prerelease
