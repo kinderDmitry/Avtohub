@@ -119,13 +119,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION_NAME="$(grep -oP "versionName\s+['\\"]\K[^'\\"]+" app/build.gradle | head -n1)"
-          VERSION_CODE="$(grep -oP 'versionCode\s+\K[0-9]+' app/build.gradle | head -n1)"
-          test -n "$VERSION_NAME"
-          test -n "$VERSION_CODE"
-          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "Building AUTO HUB $VERSION_NAME ($VERSION_CODE)"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re
+          from pathlib import Path
+          gradle = Path("app/build.gradle").read_text()
+          name = re.search(r"versionName\s+['\"]([^'\"]+)['\"]", gradle)
+          code = re.search(r"versionCode\s+(\d+)", gradle)
+          if not name or not code:
+              raise SystemExit("Cannot read versionName/versionCode from app/build.gradle")
+          print(f"name={name.group(1)}")
+          print(f"code={code.group(1)}")
+          PY
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
