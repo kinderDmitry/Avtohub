@@ -220,3 +220,84 @@ ol.steps li:last-child::after { display: none; }
 .tg { display: flex; align-items: center; justify-content: space-between; }
 
 .sheet-foot .btn { padding: 0 14px; white-space: nowrap; font-size: 14.5px; }
+
+/* ===== подсказки при вводе ===== */
+.ac { position: relative; }
+.ac-list { display: none; position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; background: #141414; border: 1px solid var(--or); border-radius: 13px; overflow: hidden; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.75); }
+.ac-list.on { display: block; }
+.ac-it { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--line); }
+.ac-it:last-child { border-bottom: 0; }
+.ac-it small { color: var(--mut); font-size: 12px; white-space: nowrap; }
+.ac-it:active { background: #2a1500; }
+.recog { width: 100%; font-size: 13px; line-height: 1.35; color: var(--mut); margin-top: -4px; }
+.recog:empty { display: none; }
+.recog.ok { color: var(--grn); }
+.recog.warn { color: var(--yel); }
+
+/* ===== главный экран ===== */
+.dash { display: grid; grid-template-columns: 1.2fr 1fr; grid-template-rows: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.dash .gauge { grid-row: span 2; display: grid; place-items: center; padding: 6px; background: radial-gradient(circle at 50% 40%, #1b1004, #101010 70%); }
+.gauge-svg { width: 100%; max-width: 150px; }
+.tiles.two { grid-template-columns: 1fr 1fr; }
+.nudge { margin-top: 12px; border: 1px solid #5a3000; background: linear-gradient(135deg, #1a0f00, #0f0f0f); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.nudge b { display: block; color: var(--or); margin-bottom: 2px; }
+.nudge span { color: #cfcfcf; font-size: 13px; }
+.nudge-btns { display: flex; gap: 8px; }
+
+/* ===== схемы, чек-листы, справочник ===== */
+.dg { padding: 12px; }
+.dg-t { font-weight: 700; }
+.dg svg { display: block; width: 100%; height: auto; }
+.card.dg + .card.dg { margin-top: 10px; }
+.bp svg { display: block; width: 100%; height: auto; }
+.chk-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.chk { display: flex; gap: 12px; align-items: flex-start; text-align: left; background: var(--s1); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
+.chk .cb { flex: none; width: 24px; height: 24px; border-radius: 8px; border: 2px solid #444; display: grid; place-items: center; color: #000; }
+.chk.on .cb { background: var(--or); border-color: var(--or); }
+.chk.on span:last-child { color: var(--mut); text-decoration: line-through; }
+.chk .cb svg { width: 16px; height: 16px; stroke-width: 3; }
+.chk-foot { display: flex; justify-content: space-between; align-items: center; color: var(--mut); font-size: 13px; }
+.chk-foot button { color: var(--or); font-weight: 600; }
+.ref-h { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; font-weight: 700; }
+.ref-h svg { width: 18px; height: 18px; transition: transform 0.2s; color: var(--or); }
+.ref.open .ref-h svg { transform: rotate(90deg); }
+.ref-b { display: none; margin-top: 10px; }
+.ref.open .ref-b { display: block; }
+.trow { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.trow.th { color: var(--mut); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.5px; }
+.trow .c0 { font-weight: 700; color: var(--or); }
+.trow.th .c0 { color: var(--mut); }
+.dec-out { margin-top: 10px; }
+.list > .card { margin-top: 0; }
+
+/* ===== оформление: общие улучшения ===== */
+body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 220px; background: radial-gradient(ellipse at 50% -20%, rgba(255, 122, 0, 0.12), transparent 70%); pointer-events: none; z-index: 0; }
+#app { position: relative; z-index: 1; }
+.vin { animation: vin 0.26s ease; }
+@keyframes vin { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.row { background: linear-gradient(180deg, #131313, #0d0d0d); transition: transform 0.12s, border-color 0.12s; }
+.row:active, .tile:active, .quick button:active { transform: scale(0.985); }
+.btn { transition: transform 0.1s; }
+.btn:active { transform: scale(0.97); }
+.sheet::before { content: ""; display: block; width: 42px; height: 4px; border-radius: 4px; background: #3a3a3a; margin: 8px auto 0; }
+#tabbar button.on { background: rgba(255, 122, 0, 0.1); }
+.hero { box-shadow: 0 0 0 1px #1c1c1c, 0 18px 50px rgba(255, 122, 0, 0.07); }
+.hero-name { font-size: 24px; }
+.tile b { font-size: 21px; letter-spacing: -0.3px; }
+h2.sec { color: #9a9a9a; }
+@media (prefers-reduced-motion: reduce) { .vin, .sheet, .sheet-back, #toast { animation: none; transition: none; } }
+
+/* ===== контрольные лампы ===== */
+.lamp-ic { border-radius: 20px; background: #0a0a0a; border: 1px solid #242424; display: grid; place-items: center; box-shadow: inset 0 0 22px var(--glow, transparent), 0 0 14px var(--glow, transparent); flex: none; }
+.lamp-ic svg { width: 68%; height: 68%; filter: drop-shadow(0 0 4px currentColor); }
+.lamp-txt { font-weight: 800; font-size: 12px; }
+.lamps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.lamp { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 6px 10px; background: var(--s1); border: 1px solid var(--line); border-radius: 16px; text-align: center; }
+.lamp:active { border-color: var(--ord); transform: scale(0.97); }
+.lamp span { font-size: 11.5px; line-height: 1.25; color: #cfcfcf; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.lamp-hero { display: flex; justify-content: center; padding: 14px 0 16px; }
+.row .r .badge { display: table; margin: 5px 0 0 auto; }
+
+.brand-logo { display: block; width: 188px; height: 188px; margin: 4px auto 0; border-radius: 40px; box-shadow: 0 0 46px rgba(255, 122, 0, 0.3); }
+.brand-logo.small { width: 120px; height: 120px; border-radius: 28px; margin: 0 auto 16px; }
+.welcome canvas { height: 190px; }
