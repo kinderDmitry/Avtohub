@@ -1,0 +1,210 @@
+name: Import AUTO HUB archive
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - incoming/Avtohub-5.1.zip
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-avtohub-archive
+  cancel-in-progress: false
+
+jobs:
+  import:
+    name: Extract archive into main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Validate and extract archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import shutil
+
+          archive = Path("incoming/Avtohub-5.1.zip")
+          staging = Path(".avtohub-import-staging")
+          if not archive.is_file():
+              raise SystemExit("Archive not found: incoming/Avtohub-5.1.zip")
+
+          if staging.exists():
+              shutil.rmtree(staging)
+          staging.mkdir(parents=True)
+
+          with ZipFile(archive) as zf:
+              for info in zf.infolist():
+                  path = PurePosixPath(info.filename)
+                  if path.is_absolute() or ".." in path.parts or ".git" in path.parts:
+                      raise SystemExit(f"Unsafe archive path: {info.filename}")
+                  if "\\" in info.filename:
+                      raise SystemExit(f"Invalid archive path: {info.filename}")
+                  mode = info.external_attr >> 16
+                  if mode & 0o170000 == 0o120000:
+                      raise SystemExit(f"Symlinks are not allowed: {info.filename}")
+              zf.extractall(staging)
+
+          entries = list(staging.iterdir())
+          project_root = staging
+          if len(entries) == 1 and entries[0].is_dir() and (
+              (entries[0] / "settings.gradle").is_file()
+              or (entries[0] / "settings.gradle.kts").is_file()
+          ):
+              project_root = entries[0]
+
+          if not (
+              (project_root / "settings.gradle").is_file()
+              or (project_root / "settings.gradle.kts").is_file()
+          ):
+              raise SystemExit("Archive does not contain a Gradle project at its root.")
+
+          for item in project_root.iterdir():
+              if item.name in {".git", ".github"}:
+                  if item.name == ".github":
+                      workflow_dir = item / "workflows"
+                      if workflow_dir.exists():
+                          for workflow in workflow_dir.glob("*.yml"):
+                              if workflow.name in {"build.yml", "import-avtohub-archive.yml"}:
+                                  workflow.unlink()
+                      if not any(item.rglob("*")):
+                          continue
+                  else:
+                      continue
+              destination = Path(item.name)
+              if item.is_dir():
+                  shutil.copytree(item, destination, dirs_exist_ok=True)
+              else:
+                  shutil.copy2(item, destination)
+
+          shutil.rmtree(staging)
+          print("AUTO HUB archive extracted into repository root.")
+          PY
+
+      - name: Commit extracted project files to main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- . ':!.github/workflows/build.yml' ':!.github/workflows/import-avtohub-archive.yml'
+          if git diff --cached --quiet; then
+            echo "No extracted changes to commit."
+          else
+            git commit -m "Import AUTO HUB 5.1 archive"
+            git push origin HEAD:main
+          fi
+
+  build:
+    name: Build AUTO HUB APK
+    needs: import
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout updated main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Read app version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_NAME="$(grep -oP "versionName\\s+['\\"]\\K[^'\\"]+" app/build.gradle | head -n1)"
+          VERSION_CODE="$(grep -oP 'versionCode\\s+\\K[0-9]+' app/build.gradle | head -n1)"
+          test -n "$VERSION_NAME"
+          test -n "$VERSION_CODE"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "Building AUTO HUB $VERSION_NAME ($VERSION_CODE)"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Verify Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager -print -quit)"
+          fi
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+      - name: Validate web assets and Android resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in app/src/main/assets/www/js/*.js; do
+            [ ! -f "$file" ] || node --check "$file"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          for path in Path("app/src/main/res").rglob("*.xml"):
+              ET.parse(path)
+          print("Android resource validation: OK")
+          PY
+
+      - name: Prepare Gradle wrapper
+        run: chmod +x gradlew
+
+      - name: Clean
+        run: ./gradlew --no-daemon --stacktrace clean
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon --stacktrace test
+
+      - name: Android lint
+        run: ./gradlew --no-daemon --stacktrace lint
+
+      - name: Build debug APK
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Verify and package APK
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -t "$APK" >/dev/null
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          BADGING="$("$SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$APK")"
+          echo "$BADGING" | grep -F "package: name='com.autohub.app' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"
+          "$SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          mkdir -p release
+          cp "$APK" "release/AUTO_HUB-v$VERSION_NAME.apk"
+          sha256sum "release/AUTO_HUB-v$VERSION_NAME.apk" > "release/AUTO_HUB-v$VERSION_NAME.sha256"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AUTO_HUB-v${{ steps.version.outputs.name }}-APK
+          path: release/*
+          if-no-files-found: error
+          retention-days: 90
